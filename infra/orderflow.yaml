@@ -455,7 +455,7 @@ Resources:
     Type: AWS::Budgets::Budget
     Properties:
       Budget:
-        BudgetName: !Sub "${AWS::StackName}-monthly"
+        # No fixed BudgetName: changing DemoInbox replaces the budget, and a fixed name would collide with the old one.
         BudgetType: COST
         TimeUnit: MONTHLY
         BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }

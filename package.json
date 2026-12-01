@@ -16,6 +16,7 @@
     "reset-demo": "tsx scripts/seed.ts",
     "seed:spectra": "tsx scripts/seed.ts --spectra",
     "seed:synthetic": "tsx scripts/seed.ts --regenerate-data --synthetic",
+    "pack:upload": "tsx scripts/spectra/upload-pack.ts",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

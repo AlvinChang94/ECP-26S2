@@ -1,7 +1,7 @@
 #!/bin/bash
 # What: brings the running server up to the latest commit of its branch: fetch, install, apply new database migrations, build, restart.
 # Who calls it: the deploy job in .github/workflows/ci.yml (through Systems Manager Run Command), or a person in a Session Manager shell.
-# To extend: never seed here. The seed empties the tables; it runs once, on first boot (infra/ec2/setup.sh).
+# To extend: never seed here. The seed empties the tables; it runs on first boot (infra/ec2/setup.sh) or when a person runs orderflow-reset-demo.
 set -euo pipefail
 
 APP_DIR=/opt/orderflow/app
@@ -17,5 +17,7 @@ as_app "npm ci"
 as_app "set -a && source .env && set +a && npx prisma migrate deploy --config prisma.mysql.config.ts"
 as_app "npm run build"
 install -m 755 "$APP_DIR/infra/ec2/run-jobs.sh" /usr/local/bin/orderflow-run-jobs
+install -m 755 "$APP_DIR/infra/ec2/update.sh" /usr/local/bin/orderflow-update
+install -m 755 "$APP_DIR/infra/ec2/reset-demo.sh" /usr/local/bin/orderflow-reset-demo
 systemctl restart orderflow
 echo "== $(date -u +%FT%TZ) done: $(as_app 'git log -1 --format=%h\ %s')"

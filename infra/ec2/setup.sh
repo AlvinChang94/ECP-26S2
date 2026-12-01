@@ -1,5 +1,5 @@
 #!/bin/bash
-# What: first-boot setup of the OrderFlow server on Amazon Linux 2023: Node.js, secrets, .env, database, demo data, build, service.
+# What: first-boot setup of the OrderFlow server on Amazon Linux 2023: Node.js, secrets, .env, database, demo data (Spectra's pack if uploaded), build, service.
 # Who calls it: the EC2 user data in infra/orderflow.yaml (once, as root), with the stack's values in /etc/orderflow/stack.env.
 # To extend: anything the server needs at start goes here; changes after the first boot go through infra/ec2/update.sh.
 set -euo pipefail
@@ -73,6 +73,8 @@ chown orderflow:orderflow "$APP_DIR/.env" && chmod 600 "$APP_DIR/.env"
 as_app() { sudo -u orderflow -H env NODE_EXTRA_CA_CERTS="$RDS_CA" PATH="/opt/node/bin:/usr/bin:/bin" bash -c "cd $APP_DIR && $1"; }
 as_app "npm ci"
 if [ ! -f /etc/orderflow/seeded ]; then
+  # Spectra's private data pack, if one was uploaded to the stack's data-pack bucket; otherwise the demo is synthetic.
+  bash "$APP_DIR/infra/ec2/load-data-pack.sh"
   # Empties the tables and loads the demo scenario. Only on first boot, so later deploys never wipe the data.
   as_app "npm run seed -- --reset-mysql"
   touch /etc/orderflow/seeded
@@ -102,6 +104,7 @@ UNIT
 # 9. The command EventBridge Scheduler runs (through Systems Manager) every few minutes.
 install -m 755 "$APP_DIR/infra/ec2/run-jobs.sh" /usr/local/bin/orderflow-run-jobs
 install -m 755 "$APP_DIR/infra/ec2/update.sh" /usr/local/bin/orderflow-update
+install -m 755 "$APP_DIR/infra/ec2/reset-demo.sh" /usr/local/bin/orderflow-reset-demo
 
 systemctl daemon-reload
 systemctl enable --now orderflow

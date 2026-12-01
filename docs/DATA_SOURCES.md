@@ -6,7 +6,7 @@ The app runs on one of two data packs. This page says, for each kind of data, wh
 
 | Pack | Where | Used by | Chosen when |
 |---|---|---|---|
-| **Spectra** | `data/Sample data/` (Spectra's documents) and `data/spectra/` (what we built from them). Both git-ignored: never on GitHub. | The live demo, `npm run seed`, the private tests | `DATA_PACK=auto` (the default) and `data/spectra/scenario.json` is present, or `DATA_PACK=spectra` |
+| **Spectra** | `data/Sample data/` (Spectra's documents) and `data/spectra/` (what we built from them). Both git-ignored: never on GitHub. On AWS, a copy in a private bucket that only the app server can read ([AWS_DEPLOY.md](AWS_DEPLOY.md)). | The live demo, `npm run seed`, the private tests | `DATA_PACK=auto` (the default) and `data/spectra/scenario.json` is present, or `DATA_PACK=spectra` |
 | **Synthetic** | `data/navision`, `data/inbox`, `data/seed`, `data/golden`, `data/replay` (in the repository) | GitHub CI, the end-to-end tests, the KPI replay, any computer without the Spectra pack | Otherwise, or `DATA_PACK=synthetic` / `npm run seed:synthetic` |
 
 The top bar of every page says which pack is on screen.

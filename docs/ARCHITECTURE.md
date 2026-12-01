@@ -18,6 +18,7 @@ flowchart LR
   end
   app -->|"TLS 3306"| db
   app -->|"PutObject / GetObject"| s3[("S3: PDFs<br/>private, encrypted, versioned")]
+  pack[("S3: Spectra data pack<br/>private, read-only for the app")] -.->|"GetObject at setup / reset"| app
   app -->|"SendEmail"| ses["SES"] --> inbox["DemoInbox"]
   sched["EventBridge Scheduler<br/>every 5 min"] -->|"ssm:SendCommand"| ssm["Systems Manager"] -->|"POST /api/jobs/run (localhost + secret)"| app
   app -.->|"GetSecretValue at setup"| sm["Secrets Manager"]
@@ -37,6 +38,7 @@ flowchart LR
 | Run the Next.js app | One EC2 instance (t3.small) | Simplest thing a student team can understand, log in to and debug. App Runner or ECS would need a container image pipeline; Lambda does not suit a long-running Next.js server with server actions. |
 | Persistent data | RDS for MySQL | The schema was written portable (money as text, no enums); the deck names RDS MySQL; managed backups and patching. |
 | PDFs | S3 | Durable, cheap, private; the app already stored files by content hash. |
+| Spectra's data pack | A second S3 bucket, read-only for the app | Client data must stay out of the public repository; a separate bucket lets the server read it without being able to change it (DECISIONS 54). |
 | Email | SES | Pay per message, no mail server to run, works from an IAM role. |
 | Reminders on time | EventBridge Scheduler → Systems Manager Run Command | No extra Lambda and no network path to the jobs endpoint from outside: the command runs on the server itself. |
 | Secrets | Secrets Manager (RDS-managed password) | No password in the template, in Git, or in the CI system. |
@@ -59,4 +61,4 @@ flowchart LR
 - **HTTP, not HTTPS**, and no real login. Acceptable for a demo limited to one IP address; not for real users.
 - **SES sandbox:** every email goes to `DemoInbox`. Leaving the sandbox needs a request to AWS and real recipient addresses.
 - **Only stories 3 and 4 use the AWS services directly** (all stories run on the AWS server and database). Textract and Bedrock for reading documents, Cognito for sign-in, and SNS for a team channel are next ([AWS_MAPPING.md](AWS_MAPPING.md)).
-- **Not yet deployed by the build.** The template passes `cfn-lint`, and the app was tested against MySQL 8.4 with TLS required (Docker), with S3 and SES through fake clients. The first real deployment is the remaining check.
+- **Deployed and used.** The stack runs in the team's account (ap-southeast-1). The app was also tested against MySQL 8.4 with TLS required (Docker), and with S3 and SES through fake clients.

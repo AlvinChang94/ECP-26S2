@@ -13,6 +13,7 @@ The laptop version keeps working exactly as before: with no AWS settings, `npm r
 | App server: Amazon Linux 2023, Node.js 22, the Next.js app as a service, fixed public IP | EC2, Elastic IP | Every story |
 | Database: MySQL 8.4, encrypted, TLS required, private subnets, daily backups (1 day kept on the free plan) | RDS for MySQL | Every story |
 | PDFs (POs, proofs of payment, shipping documents): private, encrypted, versioned | S3 | Story 4 (proofs), stories 1 and 5 |
+| Spectra's data pack (their sample documents and what the team built from them): a second private, encrypted, versioned bucket the server can only read | S3, Systems Manager Parameter Store (the bucket's name) | The Spectra demo ([DATA_SOURCES.md](DATA_SOURCES.md)) |
 | Email: Janet's approval link and reminders, payment reminders, the warehouse notice | SES | Stories 3 and 4 |
 | Due jobs every 5 minutes: SPR reminders at 24 and 48 hours, hand-over at 72 | EventBridge Scheduler + Systems Manager | Story 3 (and the alerts of stories 4 to 6) |
 | Database password, approval-link secret, jobs secret | Secrets Manager | Server setup |
@@ -85,6 +86,28 @@ sudo /usr/local/bin/orderflow-run-jobs             # run the due jobs now
 
 Each scheduled run is also listed under Systems Manager, Run Command, Command history.
 
+## Spectra's data on AWS
+
+Spectra's documents never go to GitHub (the repository is public). They reach the server through the private data-pack bucket:
+
+1. On a team laptop that has the pack (`data/Sample data` and `data/spectra`), signed in with `aws configure`:
+
+   ```bash
+   aws cloudformation describe-stacks --region ap-southeast-1 --stack-name orderflow --query "Stacks[0].Outputs[?OutputKey=='DataPackBucketName'].OutputValue" --output text
+   npm run pack:upload -- <that bucket name>
+   ```
+
+   [scripts/spectra/upload-pack.ts](../scripts/spectra/upload-pack.ts) mirrors the two folders to `pack/` in the bucket (the Inbox and the fabricated PDFs are rebuilt by the seed, so they are left out).
+2. On the server, reload the demo (this empties the database):
+
+   ```bash
+   aws ssm send-command --region ap-southeast-1 --instance-ids <InstanceId> --document-name AWS-RunShellScript      --parameters 'commands=["/usr/local/bin/orderflow-reset-demo"]'
+   ```
+
+   [infra/ec2/reset-demo.sh](../infra/ec2/reset-demo.sh) downloads the pack ([load-data-pack.sh](../infra/ec2/load-data-pack.sh)), seeds and restarts. The top bar then says "Spectra's sample documents". A new server loads the pack on first boot by itself; with an empty bucket it starts on the synthetic demo.
+
+To go back to the synthetic demo on AWS, empty the bucket's `pack/` folder and run `orderflow-reset-demo` again.
+
 ## Updating the app
 
 After you push to the branch the server uses:
@@ -95,6 +118,8 @@ aws ssm send-command --region ap-southeast-1 --instance-ids <InstanceId> --docum
 ```
 
 `orderflow-update` ([infra/ec2/update.sh](../infra/ec2/update.sh)) fetches the code, installs, applies new database migrations, builds and restarts. It never reloads the demo data. With continuous deployment switched on (below), a push to `main` does all of this for you.
+
+**A stack update can replace the server.** `AmiId` points at "the latest Amazon Linux 2023", and CloudFormation looks it up again on every update. When AWS has released a newer image since the last deploy, the update builds a new server (patched) on the same Elastic IP: the URL stays, but the new server runs its first boot again, which reseeds the database. Push the code first, because the new server clones the branch. Preview with `--no-execute-changeset` and look for `Replacement: True` on `AppInstance` if that matters.
 
 ## Continuous integration and deployment
 
@@ -141,5 +166,5 @@ From then on, a push to `main` that passes every check updates the stack and the
 
 - No AWS keys anywhere in the project. The server uses its IAM role; GitHub uses a short-lived role; the database password, the approval-link secret and the jobs secret live in Secrets Manager and are written only to the server's `.env` (readable by the app's own user).
 - The database is in private subnets with no internet route, accepts only the app server, and only over TLS.
-- The bucket blocks all public access and refuses unencrypted connections.
+- Both buckets block all public access and refuse unencrypted connections. The server may read the data-pack bucket but not change it; Spectra's files on the server are readable by the app's user only.
 - The persona picker is **not** a login. Keep `AllowedCidr` to your own address. Amazon Cognito sign-in is the planned replacement ([AWS_MAPPING.md](AWS_MAPPING.md)).

@@ -11,7 +11,7 @@
 #   - Amazon EventBridge Scheduler: runs the due jobs (SPR reminders, hand-overs, alerts) every few minutes
 #   - AWS Secrets Manager, an AWS Budgets cost alert, and a CloudWatch alarm that recovers the server if its host fails
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Spectra OrderFlow proof of concept (SCCCI x NYP 26S2, PS11). Synthetic data only.
+Description: Spectra OrderFlow proof of concept (SCCCI x NYP 26S2, PS11). Synthetic demo data, or Spectra's data pack from a private bucket.
 
 Parameters:
   AllowedCidr:
@@ -260,6 +260,55 @@ Resources:
             Resource: [!GetAtt DocumentBucket.Arn, !Sub "${DocumentBucket.Arn}/*"]
             Condition: { Bool: { "aws:SecureTransport": "false" } }
 
+  # ------------------------------------------------------------------ Spectra's data pack (Amazon S3, private)
+  # Spectra's sample documents and what the team built from them (docs/DATA_SOURCES.md). They are confidential and the
+  # GitHub repository is public, so they reach the server only through this bucket: uploaded from a team laptop with
+  # `npm run pack:upload`, read (never written) by the server before it seeds the demo. Empty bucket = the synthetic demo.
+  DataPackBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      VersioningConfiguration: { Status: Enabled }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+
+  DataPackBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataPackBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: RefuseUnencryptedConnections
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt DataPackBucket.Arn, !Sub "${DataPackBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  # Tells the server and the upload script the bucket's name, without changing the running server's first-boot settings.
+  DataPackBucketParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /orderflow/data-pack-bucket
+      Type: String
+      Value: !Ref DataPackBucket
+      Description: Private bucket holding Spectra's data pack for the OrderFlow demo
+
   # ------------------------------------------------------------------ email (Amazon SES)
   # Creating an identity makes SES send a verification email to that address. Nothing is sent from it until it is clicked.
   SenderIdentity:
@@ -313,6 +362,15 @@ Resources:
                 Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt DocumentBucket.Arn
+              - Sid: DataPackReadOnly
+                # Spectra's data pack: the server may download it, never change or delete it.
+                Effect: Allow
+                Action: [s3:GetObject, s3:ListBucket]
+                Resource: [!GetAtt DataPackBucket.Arn, !Sub "${DataPackBucket.Arn}/*"]
+              - Sid: DataPackBucketName
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/orderflow/data-pack-bucket"
               - Sid: SendEmail
                 Effect: Allow
                 Action: [ses:SendEmail]
@@ -474,6 +532,9 @@ Outputs:
     Value: !Ref AppInstance
   DocumentBucketName:
     Value: !Ref DocumentBucket
+  DataPackBucketName:
+    Description: Upload Spectra's data pack here with `npm run pack:upload`, then run orderflow-reset-demo on the server.
+    Value: !Ref DataPackBucket
   DatabaseEndpoint:
     Value: !GetAtt Database.Endpoint.Address
   SesNote:

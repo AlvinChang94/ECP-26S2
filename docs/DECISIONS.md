@@ -93,6 +93,11 @@ No UI library and no CSS framework: one hand-written stylesheet (`src/app/global
 40. **All email goes to one test inbox (`SES_TEST_RECIPIENT`).** The staff and customer addresses in the sample data are invented, and a new SES account can only send to verified addresses. The real recipient is named at the top of each test email.
 41. **The seed refuses MySQL unless given `--reset-mysql`.** It empties every table; a `DATABASE_URL` left over in a terminal must never wipe another database. The server seeds once, on first boot.
 42. **TLS to the database is required and checked.** RDS has `require_secure_transport` on; the app's MySQL driver checks the certificate against the RDS bundle (`NODE_EXTRA_CA_CERTS`); Prisma's migration tool gets `sslaccept=strict&sslcert=...` in `DATABASE_URL` (tested against MySQL 8.4 in Docker: without these parameters Prisma does not use TLS).
+43. **Real samples are private by default (December 2026).** `data/Sample data/` and everything derived in `data/spectra/` are git-ignored; the docs describe them without client details. The golden run on them forces the offline reader.
+44. **One template per real layout**, tried before the generic label rules (`src/adapters/extractor/default/templates/`). Real layouts put labels in a row with the values underneath, or Arabic labels to the right of the value; one small file per layout is easier to read and fix than one generic parser with special cases. Templates only copy text (with its position for the highlight); a few strip printing artefacts (cheque asterisks, a trailing comma, a word printed after an item number).
+45. **Unknown is a value.** `NavItem.price`, `purchasePrice` and `stockQty` may be `null`. The PO check then raises an info flag (`NAVISION_VALUE_UNKNOWN`) instead of comparing with a made-up number, and an SPR cannot be pre-filled without a purchase price.
+46. **Currency names are compared as ISO codes** (`normalizeCurrency`): a bank's "United States Dollar" equals the PI's "USD". The value read from the PDF is kept as printed.
+47. **The golden expectations for real documents were typed from each document's own text**, not from the reader's output, and are marked for the team to check. The templates were written from the same documents, so 100% on them shows that they work, not how well they will read Spectra's next batch.
 
 ## Repository
 

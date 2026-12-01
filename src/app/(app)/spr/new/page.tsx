@@ -80,26 +80,27 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
                 <div className="field">
                   <label>Unit price</label>
                   <div className="readonly-value" data-testid="prefill-price">
-                    {part.item.currency} {displayMoney(part.item.purchasePrice)}
+                    {part.item.purchasePrice === null ? "not in Navision" : `${part.item.currency} ${displayMoney(part.item.purchasePrice)}`}
                   </div>
                 </div>
                 <div className="field">
                   <label>In stock</label>
-                  <div className="readonly-value">{part.stockQty}</div>
+                  <div className="readonly-value">{part.stockQty === null ? "not known in Navision" : part.stockQty}</div>
                 </div>
               </div>
               {deps.config.showMargin ? (
                 <div className="field">
                   <label>Sell price and margin (optional, SHOW_MARGIN is on)</label>
                   <div className="readonly-value">
-                    {part.item.currency} {displayMoney(part.item.price)} · margin {marginPercent(part.item.price, part.item.purchasePrice)}%
+                    {part.item.price === null ? "sell price not in Navision" : `${part.item.currency} ${displayMoney(part.item.price)}`} · margin{" "}
+                    {marginPercent(part.item.price, part.item.purchasePrice) ?? "unknown"}%
                   </div>
                 </div>
               ) : null}
               <div className="field">
                 <label htmlFor="quantity">Quantity</label>
                 <input id="quantity" type="number" name="quantity" min={1} defaultValue={quantity ?? undefined} required style={{ width: 140 }} />
-                {quantity !== null ? (
+                {quantity !== null && part.item.purchasePrice !== null ? (
                   <span className="muted small">
                     {" "}
                     At {quantity}: {part.item.currency} {displayMoney(formatMoney(toMoney(part.item.purchasePrice).times(quantity)))}

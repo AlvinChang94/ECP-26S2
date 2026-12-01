@@ -29,11 +29,13 @@ export function wholeDaysBetween(from: Date, to: Date): number {
 
 /**
  * Reads a date written on a document and returns it as YYYY-MM-DD, or null when it cannot be read.
- * Understands "2026-11-10", "10 Nov 2026", "10 November 2026", "Nov 10, 2026" and "10/11/2026" (day first).
+ * Understands "2026-11-10", "10 Nov 2026", "10 November 2026", "Nov 10, 2026", "Wed Oct 28 2026",
+ * "10/11/2026" and "10-11-2026" (day first, as in Singapore), and "9/21/2026" only when the day cannot be a month.
  */
 export function parseDateText(text: string | null | undefined): string | null {
   if (!text) return null;
-  const value = text.trim();
+  // A weekday in front ("Wed Oct 28 2026") adds nothing.
+  const value = text.trim().replace(/^(mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+/i, "");
 
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (iso) return toIsoDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
@@ -50,8 +52,13 @@ export function parseDateText(text: string | null | undefined): string | null {
     return month ? toIsoDate(Number(monthNameDay[3]), month, Number(monthNameDay[2])) : null;
   }
 
-  const slashed = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value);
-  if (slashed) return toIsoDate(Number(slashed[3]), Number(slashed[2]), Number(slashed[1]));
+  const numeric = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(value);
+  if (numeric) {
+    const [first, second, year] = [Number(numeric[1]), Number(numeric[2]), Number(numeric[3])];
+    // Day first is the rule. Month first only when the second number cannot be a month (Spectra's printouts use both).
+    if (second > 12 && first <= 12) return toIsoDate(year, first, second);
+    return toIsoDate(year, second, first);
+  }
 
   return null;
 }

@@ -338,6 +338,18 @@ To try MySQL on a laptop: start one (for example `docker run -d -p 3307:3306 -e 
 
 ---
 
+### 3.10 Teach the reader a new real-world layout
+
+Real documents (a new customer's PO, another bank's slip) are read by small templates in [src/adapters/extractor/default/templates/](../src/adapters/extractor/default/templates/), tried before the generic label rules.
+
+1. **Look at the text first.** Write a throwaway script that prints `readPdfText()` line by line with each item's `box.x` (keep the output out of the repository if the document is a client's). You will see whether the value is beside its label, on the line below, or (Arabic) to its left.
+2. **Test first:** add a golden case with the values a person reads from the PDF. Client documents go in the private `data/spectra/golden/cases.json`; synthetic ones in `scripts/sample-data/golden.ts`.
+3. Create `templates/<layout>.ts` exporting a `LayoutTemplate`: `name` (shown to staff), `type`, `matches(text)` (words only this layout has), and `read(text)` returning header fields and rows. Use the helpers in `templates/helpers.ts` (`valueAfter`, `valueBelow`, `valueOnNextLine`, `valueLeftOf`, `matchItem`). Copy text; never correct it.
+4. Add it to `TEMPLATES` in `templates/index.ts`, more specific layouts first.
+5. `npm run test:golden` (synthetic cases must still pass) and `npm run test:golden:spectra` (private).
+
+**See it:** upload the PDF on the Inbox page. The detected type says "The layout is recognised: ...", and each value is highlighted on the PDF.
+
 ## 4. Rules of thumb
 
 1. **Write the rule as a pure function first**, with a table-driven test, then call it from a service. If a rule needs "now", take `now: Date` as a parameter.

@@ -34,6 +34,8 @@ export const FLAG_CATALOGUE = {
   DOCUMENT_OVERDUE: { severity: "blocking", canOverride: true, title: "Document overdue" },
   DOCUMENT_PENDING_CHECK: { severity: "info", canOverride: false, title: "Document waiting for a check" },
   REFERENCE_NOT_FOUND: { severity: "blocking", canOverride: false, title: "Reference matches nothing" },
+  // Any story: Navision has no figure to check against (for example no stock count in the data Spectra provided)
+  NAVISION_VALUE_UNKNOWN: { severity: "info", canOverride: false, title: "Not known in Navision" },
 } as const satisfies Record<string, { severity: Severity; canOverride: boolean; title: string }>;
 
 export type FlagCode = keyof typeof FLAG_CATALOGUE;

@@ -185,6 +185,19 @@ describe("checkCustomerPo", () => {
     expect(JSON.stringify(values)).toBe(before);
   });
 
+  it("says so, instead of guessing, when Navision has no price or no stock figure for an item", () => {
+    const unknown = { ...DOCK, price: null, stockQty: null };
+    const flags = check(poValues({ "lines[0].quantity": "500" }), context({ lines: { 0: found(unknown) } }));
+    expect(flags.map((flag) => [flag.code, flag.field, flag.severity])).toEqual([
+      ["NAVISION_VALUE_UNKNOWN", "lines[0].unitPrice", "info"],
+      ["NAVISION_VALUE_UNKNOWN", "lines[0].quantity", "info"],
+    ]);
+    expect(flags[0].reason).toBe("Line 1: Navision has no sales price for AB1234X, so the PO price 12.40 could not be checked.");
+    expect(flags[1].reason).toBe("AB1234X: Navision has no stock figure, so the 500 ordered could not be checked against stock.");
+    // Nothing blocks the order because a figure is missing, and nothing is suggested.
+    expect(flags.every((flag) => !flag.suggestion && !flag.followUp)).toBe(true);
+  });
+
   it("does not check price or stock until the part number is a Navision item", () => {
     const values = poValues({ "lines[0].partNo": "AB-1234X", "lines[0].unitPrice": "1.00", "lines[0].quantity": "9999" });
     expect(codes(check(values, context({ lines: { 0: { item: null, aliasItem: null, similar: [DOCK] } } })))).toEqual(["PART_ALIAS_SUGGESTED@lines[0].partNo"]);

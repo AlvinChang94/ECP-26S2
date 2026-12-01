@@ -1,5 +1,5 @@
 // What: puts the app into its demo starting state: sample data, an empty database, then the scripted history up to ORD-1042.
-// Who calls it: `npm run seed` (also regenerates the sample data files) and `npm run reset-demo` (keeps the data files as they are).
+// Who calls it: `npm run seed` (also regenerates the sample data files), `npm run reset-demo` (keeps them) and `npm run seed:spectra` (real samples, no history).
 // To extend: the history itself is in scripts/seed-scenario.ts. This file only prepares the ground and pins the demo clock.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -18,7 +18,10 @@ async function main(): Promise<void> {
   } catch {
     // no .env file: fine
   }
-  const config = loadConfig();
+  // --spectra: run on Spectra's real sample documents (private) instead of the synthetic demo. No demo history is loaded:
+  // the real PDFs wait in the Inbox, and the clock is real time.
+  const spectra = process.argv.includes("--spectra");
+  const config = loadConfig(spectra ? { ...process.env, NAVISION_DIR: "data/spectra/navision", INBOX_DIR: "data/spectra/inbox" } : process.env);
   // config.ts only accepts file: (SQLite) or mysql:// (Amazon RDS). A DATABASE_URL set in the terminal wins over .env,
   // so a wrong one is usually left over from another project: say so plainly.
   const mysql = config.databaseUrl.startsWith("mysql://");
@@ -34,9 +37,11 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   const dataDir = path.resolve(process.cwd(), "data");
-  const regenerate = process.argv.includes("--regenerate-data") || !existsSync(path.join(config.navisionDir, "items.json"));
+  const regenerate = !spectra && (process.argv.includes("--regenerate-data") || !existsSync(path.join(config.navisionDir, "items.json")));
 
-  if (regenerate) {
+  if (spectra) {
+    console.log("1. Spectra's sample documents: Navision data from data/spectra/navision, PDFs in data/spectra/inbox.");
+  } else if (regenerate) {
     const summary = await generateSampleData(dataDir);
     console.log(`1. Sample data written (${summary.files} files, all synthetic).`);
   } else {
@@ -82,6 +87,17 @@ async function main(): Promise<void> {
     }
   }
   console.log("3. Uploaded files and the Navision export folder cleared.");
+
+  if (spectra) {
+    // Real documents need real time, so the demo clock's offset is zero.
+    await pinDemoClock(deps, new Date());
+    await db.$disconnect();
+    console.log("4. No demo history: import the real documents from the Inbox.");
+    console.log("Done. Before `npm run dev`, set these two lines in .env so the app reads the same data:");
+    console.log('   NAVISION_DIR="data/spectra/navision"');
+    console.log('   INBOX_DIR="data/spectra/inbox"');
+    return;
+  }
 
   // 4. Replay the scripted history through the real services, on a simulated clock.
   const report = await seedDemoScenario(deps, clock, path.join(dataDir, "seed"));

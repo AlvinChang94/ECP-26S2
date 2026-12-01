@@ -84,8 +84,32 @@ export function marginPercent(sellPrice: string | null, cost: string | null): st
 /** Reads a whole-number quantity such as "200" or "1,200". Returns null for anything else (including "2.5"). */
 export function parseQuantity(text: string | null | undefined): number | null {
   if (text === null || text === undefined) return null;
-  const cleaned = text.trim().replace(/,/g, "");
+  // Navision prints whole quantities as "308.00" or "308."; a fraction ("17.2") is not a quantity.
+  const cleaned = text.trim().replace(/,/g, "").replace(/\.0*$/, "");
   if (!/^\d+$/.test(cleaned)) return null;
   const quantity = Number.parseInt(cleaned, 10);
   return Number.isSafeInteger(quantity) ? quantity : null;
+}
+
+/** Currency names as banks and customers write them, mapped to the ISO code the PIs use. Extend when a document writes another. */
+const CURRENCY_NAMES: Record<string, string> = {
+  "US$": "USD",
+  "US DOLLAR": "USD",
+  "US DOLLARS": "USD",
+  "UNITED STATES DOLLAR": "USD",
+  "UNITED STATES DOLLARS": "USD",
+  "S$": "SGD",
+  "SINGAPORE DOLLAR": "SGD",
+  "SINGAPORE DOLLARS": "SGD",
+};
+
+/**
+ * "United States Dollar" -> "USD", "usd" -> "USD". Only for comparing: the value read from the document is kept as written.
+ * An unknown name comes back in capitals, so it still shows up as a different currency instead of being guessed.
+ */
+export function normalizeCurrency(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const upper = text.trim().replace(/\s+/g, " ").toUpperCase();
+  if (upper.length === 0) return null;
+  return CURRENCY_NAMES[upper] ?? upper;
 }

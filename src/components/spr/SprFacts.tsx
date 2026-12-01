@@ -77,21 +77,22 @@ export function SprFacts({ spr }: { spr: SprRow }) {
 
 export function SprEvidencePanel({ spr, evidence }: { spr: SprRow; evidence: SprEvidence | null }) {
   if (!evidence) return <p className="muted">Evidence is captured when the SPR is submitted.</p>;
-  const shortBy = evidence.demandQty - evidence.stockQty;
+  // Stock can be unknown when Navision gave no figure; then no shortage is worked out.
+  const shortBy = evidence.stockQty === null ? null : evidence.demandQty - evidence.stockQty;
   return (
     <div className="stack">
       <div className="grid-3">
         <div className="tile">
           <div className="tile-label">Stock on hand</div>
           <div className="tile-value" data-testid="evidence-stock">
-            {evidence.stockQty}
+            {evidence.stockQty ?? "unknown"}
           </div>
-          <div className="tile-note">{spr.partNo} in Navision</div>
+          <div className="tile-note">{evidence.stockQty === null ? `Navision has no stock figure for ${spr.partNo}` : `${spr.partNo} in Navision`}</div>
         </div>
         <div className="tile">
           <div className="tile-label">Needed by open orders</div>
           <div className="tile-value">{evidence.demandQty}</div>
-          <div className="tile-note">{shortBy > 0 ? `short by ${shortBy}` : "covered by stock: this is a restocking request"}</div>
+          <div className="tile-note">{shortBy === null ? "stock unknown, so no shortage worked out" : shortBy > 0 ? `short by ${shortBy}` : "covered by stock: this is a restocking request"}</div>
         </div>
         <div className="tile">
           <div className="tile-label">Last purchase price</div>

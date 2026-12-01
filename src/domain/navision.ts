@@ -6,12 +6,13 @@ export type NavItem = {
   itemNo: string;
   description: string;
   vendorId: string;
-  /** Sales price per unit (what customers pay). Compared with the unit price on a customer PO. Decimal string. */
-  price: string;
-  /** Last purchase price per unit (what the vendor charges). Pre-fills the SPR. Decimal string. */
-  purchasePrice: string;
+  /** Sales price per unit (what customers pay). Compared with the unit price on a customer PO. Decimal string. Null = not known. */
+  price: string | null;
+  /** Last purchase price per unit (what the vendor charges). Pre-fills the SPR. Decimal string. Null = not known. */
+  purchasePrice: string | null;
   currency: string;
-  stockQty: number;
+  /** Units in stock. Null = not known (for example when only documents, not a Navision export, are available). Never guessed. */
+  stockQty: number | null;
 };
 
 export type NavCustomer = {

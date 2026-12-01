@@ -24,11 +24,16 @@ describe("parseDateText", () => {
     ["Nov 10, 2026", "2026-11-10"],
     ["10/11/2026", "2026-11-10"],
     ["2 Dec 2026", "2026-12-02"],
+    // Formats found in Spectra's sample documents.
+    ["15-10-2026", "2026-10-15"],
+    ["9/21/2026", "2026-09-21"], // month first: 21 cannot be a month
+    ["October 15, 2026", "2026-10-15"],
+    ["Wed Oct 28 2026", "2026-10-28"],
   ])("reads %s as %s", (text, expected) => {
     expect(parseDateText(text)).toBe(expected);
   });
 
-  it.each([["31 Feb 2026"], ["2026-13-01"], ["soon"], [""], [null]])("returns null for %s", (text) => {
+  it.each([["31 Feb 2026"], ["2026-13-01"], ["13/13/2026"], ["soon"], [""], [null]])("returns null for %s", (text) => {
     expect(parseDateText(text)).toBeNull();
   });
 });

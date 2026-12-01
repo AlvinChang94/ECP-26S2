@@ -19,9 +19,31 @@
 
 You can drop any PDF into `data/inbox/` and it will show up on the Inbox page (as an email from an unknown sender unless you add it to `manifest.json`).
 
-## Swapping in Spectra's real sample data
+## Spectra's real sample data (received December 2026)
 
-Spectra offered six months of sample data. When it arrives:
+Spectra sent three sets of real documents. They are in `data/Sample data/` on the team's own computers and are **never committed** (the repository is public; `.gitignore` excludes the folder and everything derived from it in `data/spectra/`). Get the folder from a teammate, not from GitHub.
+
+What was received, and what the app does with it:
+
+| Received | How the app uses it |
+|---|---|
+| Text-based PDFs: a customer PO, Spectra's proforma invoices, commercial invoices and packing lists (Navision printouts), a house air waybill, two Singapore cargo clearance permits, two bank payment documents, a vendor tax invoice | Read by layout templates in `src/adapters/extractor/default/templates/`, offline. Checked by 16 private golden cases. |
+| Scanned PDFs (vendor purchase sets, a signed invoice, a certificate, a WhatsApp screenshot) | No text layer: shown as "type not recognised" for a person to handle (ASSUMPTIONS A20). Amazon Textract is the planned reader. |
+| Emails (.eml) and a spreadsheet (.xlsx) | Not imported: the briefing says documents arrive as PDFs. Read by the team for context only. |
+| No Navision export | `data/spectra/navision/` (private) holds only what the documents state: customers, and items with the last price Spectra quoted. Stock and purchase prices are `null` (unknown), never invented. |
+
+Run the app on the real samples:
+
+1. Put the folder at `data/Sample data/` and the private `data/spectra/` folder next to it (both from a teammate).
+2. `npm run seed:spectra`: copies the PDFs into a private inbox and empties the database (no demo history; real time, not the demo clock).
+3. In `.env`: `NAVISION_DIR="data/spectra/navision"` and `INBOX_DIR="data/spectra/inbox"`. Then `npm run dev` and import documents from the Inbox.
+4. Back to the synthetic demo: remove those two lines and run `npm run reset-demo`.
+
+Tests on the real samples (they skip themselves where the private data is missing, for example on GitHub): `npm run test:golden:spectra` and `data/spectra/spectraSample.test.ts` (private, like the data). The golden run always uses the offline reader, so client documents are not sent to an outside service.
+
+## Swapping in more of Spectra's data later
+
+When more arrives (for example a Navision export or the six months of history):
 
 1. **Never commit real customer data to a public repository.** Keep it in a private location and point the app at it with environment variables (`NAVISION_DIR`, `INBOX_DIR`), or add the folder to `.gitignore`.
 2. **Navision master data.** Convert Spectra's export of items, customers, vendors, open orders, purchase orders and goods receipts into the seven JSON files. The exact shapes are the Zod schemas in `src/adapters/navision/schemas.ts`; a wrong file gives a clear error that names the file and the field. Prices must be strings such as `"12.40"`.

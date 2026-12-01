@@ -152,7 +152,7 @@ These run only where the private folders exist (`data/Sample data/`, `data/spect
 - **A new rule** goes in `src/domain` with a table-driven test next to it. Write the test first.
 - **A new screen or action** gets an integration test of its service (copy the top of any file in `tests/integration`), and, if it is part of an acceptance criterion, a step in the story's e2e test.
 - **A new design promise** gets its own file in `tests/invariants`, named after the promise, starting with `// INVARIANT:`.
-- **A new kind of document or flag** gets a golden case in [scripts/sample-data/golden.ts](../scripts/sample-data/golden.ts); `npm run seed` regenerates `data/golden`.
+- **A new kind of document or flag** gets a golden case in [scripts/sample-data/golden.ts](../scripts/sample-data/golden.ts); `npm run seed:synthetic` regenerates `data/golden`.
 - Never use `new Date()` in a test to mean "now": use the workspace's `FakeClock`.
 
 ## What is not tested automatically

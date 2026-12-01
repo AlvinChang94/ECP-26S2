@@ -9,7 +9,7 @@ const workspace = path.join(root, ".e2e");
 const dataDir = path.join(root, "data");
 
 if (!existsSync(path.join(dataDir, "navision", "items.json"))) {
-  console.error('The sample data is missing. Run "npm run seed" once before the end-to-end tests.');
+  console.error('The sample data is missing. Run "npm run seed:synthetic" once before the end-to-end tests.');
   process.exit(1);
 }
 

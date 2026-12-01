@@ -12,6 +12,7 @@ import { getDocument, workingType } from "./documents";
 import { requireThat, UserError } from "./errors";
 import { attachPoDocument, detachPoDocument } from "./orders";
 import { detachProof, registerProof } from "./payments";
+import { attachProformaInvoice, detachProformaInvoice } from "./proformaInvoices";
 import { attachShipmentDocument, detachShipmentDocument } from "./shipments";
 
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
@@ -163,6 +164,13 @@ const ROUTERS: Record<RouteKind, Router> = {
       return { routedId: orderNo, path: `/orders/${orderNo}/review` };
     },
     detach: detachPoDocument,
+  },
+  proforma: {
+    attach: async (deps, actor, document) => {
+      const { orderNo } = await attachProformaInvoice(deps, actor, document);
+      return { routedId: orderNo, path: orderNo ? `/orders/${orderNo}` : null };
+    },
+    detach: detachProformaInvoice,
   },
   payment: {
     attach: async (deps, actor, document) => {

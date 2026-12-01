@@ -1,15 +1,22 @@
 # Demo script
 
+## Which demo
+
+- **On Spectra's own documents** (the main demo, when the team's private Spectra pack is on the computer): `npm run seed`, then follow `data/spectra/DEMO_SCRIPT.md`. That script is private because it names Spectra's customers and amounts. It has four parts: a real customer PO that passes every check and is exported, with Spectra's real proforma invoice and packing list following it; four POs marked FABRICATED that copy the real PO's layout and change one thing each (price, part number, stock, unknown customer); a real third-party bank transfer that names no proforma invoice and is linked by Finance; and the receipts and order dashboard on real shipments. Every step is checked by the private test `data/spectra/demo.test.ts`. What is original, assumed or fabricated: [DATA_SOURCES.md](DATA_SOURCES.md).
+- **On synthetic data** (any computer, and what GitHub and the end-to-end tests use): `npm run seed:synthetic`, then the script below.
+
+## The synthetic demo
+
 About 12 minutes. One order, ORD-1042, carries the story: it is blocked when the demo starts, and the audience watches the team find out why and clear it. The other stories are shown on the way. Every step below is also covered by an automated test (see [MANUAL_TEST.md](MANUAL_TEST.md)), so it works the same on the day.
 
 ## Before the audience arrives
 
-1. `npm run reset-demo` (about 15 seconds; it can run while the app is open), then `npm run dev`. If the app was already open, refresh the browser.
+1. `npm run seed:synthetic` (about 15 seconds; it can run while the app is open), then `npm run dev`. If the app was already open, refresh the browser.
 2. Open http://localhost:3000 in a normal window, zoom to 90%. Open a **second, private window** for Janet, who has no login.
 3. Run `npm run replay` once beforehand and keep `reports/kpi-replay.txt` open in an editor for the last step.
 4. **Do not press "+1 h" or "+24 h" before step 6.** The demo is set at Monday 16 November 2026, 09:00 Singapore time, and ORD-1042's AWB is due at 16:00 that day.
 
-If anything goes wrong at any point: `npm run reset-demo` and refresh. It always returns to exactly this starting state.
+If anything goes wrong at any point: `npm run seed:synthetic` and refresh. It always returns to exactly this starting state.
 
 ## The story so far (what the seed played through)
 
@@ -91,4 +98,4 @@ Beacon Devices ordered 100 docking hubs (PC-4402) on 4 November with PO BD-PO-55
 | What if the AI reads a value wrong? | A person sees every value next to the PDF and corrects it; the correction is logged. The rules then check the corrected value. The golden test measures the reader separately from the rules. |
 | Can it stop a wrong warehouse count? | No. It compares what the documents and Navision say and alerts a person in time. We say "detect and alert", never "prevent". |
 | Where is this on AWS? | [AWS_MAPPING.md](AWS_MAPPING.md): S3 for files, Textract and Bedrock for reading, SES and SNS for messages, EventBridge Scheduler for due jobs, Step Functions for the SPR flow, Cognito for sign-in. |
-| Is this Spectra's data? | No. Every company, order and number is generated and labelled SYNTHETIC SAMPLE. Only Janet's name comes from the briefing. |
+| Is this Spectra's data? | Not in this demo: every company, order and number is generated and labelled SYNTHETIC SAMPLE. Only Janet's name comes from the briefing. The Spectra demo uses their real documents ([DATA_SOURCES.md](DATA_SOURCES.md)). |

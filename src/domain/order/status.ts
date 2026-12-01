@@ -161,9 +161,11 @@ function planSteps(state: OrderState, flags: OrderFlag[]): Step[] {
         assignee: people.finance,
         href: `/payments/${state.orderNo}`,
       },
-      reason: proofIn
-        ? `A proof of payment for ${pi} has arrived, but Finance has not yet confirmed that the money is in the bank.`
-        : `Payment for ${pi} has not arrived${state.daysWaitingForPayment === null ? "" : ` (${count(state.daysWaitingForPayment, "day")} waiting)`}.`,
+      reason:
+        (proofIn
+          ? `A proof of payment for ${pi} has arrived, but Finance has not yet confirmed that the money is in the bank.`
+          : `Payment for ${pi} has not arrived${state.daysWaitingForPayment === null ? "" : ` (${count(state.daysWaitingForPayment, "day")} waiting)`}.`) +
+        (state.fulfilment?.state === "complete" ? " Every unit was released before payment." : ""),
     });
   }
 
@@ -248,7 +250,10 @@ export function deriveOrderStatus(
   if (state.cancelled) {
     return { status: "cancelled", label: ORDER_STATUS_LABELS.cancelled, owner: null, blockerReason: null, nextAction: "None: the order was cancelled.", shipRisk: "none", shipRiskNote: null, tasks: [] };
   }
-  if (state.fulfilment?.state === "complete") {
+  // Shipped in full. One exception: goods released before an advance payment (it happens: the samples show it) keep the
+  // order open as "Awaiting payment" with Finance as owner, so the money is still followed up. Nothing is blocked.
+  const shippedBeforePayment = state.paymentTerms === "advance" && state.payment !== "paid";
+  if (state.fulfilment?.state === "complete" && !shippedBeforePayment) {
     return { status: "shipped", label: ORDER_STATUS_LABELS.shipped, owner: null, blockerReason: null, nextAction: "None: every unit has been delivered.", shipRisk: "none", shipRiskNote: null, tasks: [] };
   }
 
@@ -302,7 +307,9 @@ export function customerUpdate(state: OrderState, result: OrderStatusResult, fla
       line =
         state.payment === "proof_received"
           ? `We have received your proof of payment for ${pi} and are confirming it with our bank.`
-          : `Proforma invoice ${pi} has been sent. Your order ships once payment is received.`;
+          : state.fulfilment?.state === "complete"
+            ? `Your order has shipped in full. Payment for proforma invoice ${pi} is still outstanding.`
+            : `Proforma invoice ${pi} has been sent. Your order ships once payment is received.`;
       break;
     case "blocked": {
       const findings = flags.filter((flag) => flag.source === "shipment" && flag.severity === "blocking" && !flag.decided);
@@ -321,7 +328,8 @@ export function customerUpdate(state: OrderState, result: OrderStatusResult, fla
       line = "Payment received. Your order is being prepared for shipment.";
       break;
   }
-  if (!state.promisedShipDate) return line;
+  // A ship date means nothing once every unit has left.
+  if (!state.promisedShipDate || state.fulfilment?.state === "complete") return line;
   return result.shipRisk === "late"
     ? `${line} We have passed the promised ship date of ${formatDate(state.promisedShipDate)} and will confirm a new date.`
     : `${line} Promised ship date: ${formatDate(state.promisedShipDate)}.`;

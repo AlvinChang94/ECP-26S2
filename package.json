@@ -14,14 +14,15 @@
     "generate-data": "tsx scripts/generate-sample-data.ts",
     "seed": "tsx scripts/seed.ts --regenerate-data",
     "reset-demo": "tsx scripts/seed.ts",
-    "seed:spectra": "tsx scripts/spectra-sample.ts && tsx scripts/seed.ts --spectra",
+    "seed:spectra": "tsx scripts/seed.ts --spectra",
+    "seed:synthetic": "tsx scripts/seed.ts --regenerate-data --synthetic",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "test:golden": "tsx scripts/run-golden.ts",
     "test:golden:spectra": "tsx scripts/run-golden.ts --spectra",
     "test:e2e": "playwright test",
-    "e2e:server": "tsx scripts/e2e-prepare.ts && tsx scripts/seed.ts && next build && next start -p 3217",
+    "e2e:server": "tsx scripts/e2e-prepare.ts && tsx scripts/seed.ts --synthetic && next build && next start -p 3217",
     "replay": "tsx scripts/replay.ts"
   },
   "dependencies": {

@@ -38,6 +38,7 @@ export const AUDIT_ACTIONS = [
   "order_cancelled",
   "delivery_recorded",
   "pi_downloaded",
+  "pi_recorded",
   // SPR
   "spr_created",
   "spr_submitted",

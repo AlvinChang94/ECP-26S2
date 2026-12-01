@@ -101,6 +101,7 @@ export const spectraCommercialInvoice: LayoutTemplate = {
         vendorName: null,
         // The customer's PO number links the invoice to the order (story 5). "EMAIL" or "BY EMAIL" means there was none.
         poNumber: references.customerPo,
+        salesOrderNo: references.soNumber,
         currency: tableCurrency(text),
         totalAmount: invoiceTotal(text),
       },
@@ -145,6 +146,7 @@ export const spectraPackingList: LayoutTemplate = {
         shipperName: null,
         consigneeName: valueOnNextLine(text, /^Bill To$/),
         poNumber: valueBelow(text, /^PO#$/),
+        salesOrderNo: valueBelow(text, /^SO #$/),
       },
       rows,
     };

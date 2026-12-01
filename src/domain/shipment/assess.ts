@@ -51,7 +51,14 @@ export type ChecklistInput = {
   now: Date;
   /** A missing document raises an alert this many hours before the due date. */
   alertWindowHours: number;
+  /** Which documents this shipment needs. Default: all four. A local delivery needs fewer (see requiredDocumentsFor). */
+  required?: RequiredDocumentKey[];
 };
+
+/** Documents needed when nothing else is known; a local delivery (no flight, no customs) needs only the invoice and packing list. */
+export function requiredDocumentsFor(route: { local: boolean }): RequiredDocumentKey[] {
+  return route.local ? ["invoice", "packing_list"] : REQUIRED_DOCUMENTS.map((required) => required.key);
+}
 
 /**
  * Present = a confirmed document of that kind is attached. Pending check = one arrived but nobody confirmed it yet.
@@ -60,7 +67,7 @@ export type ChecklistInput = {
 export function buildChecklist(input: ChecklistInput): { items: ChecklistItem[]; flags: Flag[] } {
   const items: ChecklistItem[] = [];
   const flags: Flag[] = [];
-  for (const required of REQUIRED_DOCUMENTS) {
+  for (const required of REQUIRED_DOCUMENTS.filter((candidate) => !input.required || input.required.includes(candidate.key))) {
     const present = required.types.some((type) => input.confirmedTypes.includes(type));
     const pending = required.types.some((type) => input.pendingTypes.includes(type));
     const status: ChecklistStatus = present ? "present" : pending ? "pending_check" : "missing";
@@ -279,6 +286,7 @@ export type ShipmentAssessmentInput = {
   dueAt: Date | null;
   now: Date;
   alertWindowHours: number;
+  required?: RequiredDocumentKey[];
 };
 
 export type ShipmentAssessment = { rows: ReconciliationRow[]; checklist: ChecklistItem[]; flags: Flag[] };
@@ -303,6 +311,7 @@ export function assessShipment(input: ShipmentAssessmentInput): ShipmentAssessme
     dueAt: input.dueAt,
     now: input.now,
     alertWindowHours: input.alertWindowHours,
+    required: input.required,
   });
   return { rows: quantities.rows, checklist: checklist.items, flags: [...quantities.flags, ...checklist.flags] };
 }

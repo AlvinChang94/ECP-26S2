@@ -74,7 +74,8 @@ describe("taking in a PDF", () => {
     const { documentId } = await upload("po-clean-a.pdf");
     await confirmDocumentType(workspace.deps, SAM, documentId, "customer_po");
     const route = await confirmDocumentType(workspace.deps, SAM, documentId, "proforma_invoice");
-    expect(route.kind).toBe("filed");
+    // A proforma invoice is routed to its order by its PI number; read from a PO layout it has none, so it links to nothing.
+    expect(route).toMatchObject({ kind: "proforma", routedId: null });
     const order = await workspace.deps.db.order.findUnique({ where: { orderNo: "ORD-1001" } });
     expect(order?.status).toBe("cancelled");
     expect((await workspace.deps.db.poVersion.findFirst({ where: { orderNo: "ORD-1001" } }))?.status).toBe("void");

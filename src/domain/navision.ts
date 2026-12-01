@@ -56,6 +56,8 @@ export type NavPurchaseOrder = {
   forCustomerPoNumber: string | null;
   /** When the shipping documents for this purchase are due (ISO date-time). */
   documentsDueAt: string | null;
+  /** The shipping documents this purchase needs, when not all four (a local delivery by road needs no air waybill or permit). */
+  requiredDocuments?: ("invoice" | "packing_list" | "awb_bl" | "import_permit")[];
   paymentDueDate: string; // YYYY-MM-DD
   paid: boolean;
   currency: string;

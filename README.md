@@ -12,19 +12,20 @@ You need [Node.js](https://nodejs.org) 22.13 or newer.
 
 ```bash
 npm install        # installs packages, generates the database client, copies the PDF viewer worker
-npm run seed       # writes the sample data and loads the demo scenario
+npm run seed       # loads the demo: Spectra's documents if the private pack is here, else synthetic data
 npm run dev        # starts the app
 ```
 
-Open http://localhost:3000 and pick a persona. The simulated time starts at Monday 16 November 2026, 09:00 (Singapore time).
+Open http://localhost:3000 and pick a persona. On a fresh clone (no private Spectra pack) the demo is synthetic and the simulated time starts at Monday 16 November 2026, 09:00 (Singapore time). Which data is which: [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `npm run dev` | Starts the app at http://localhost:3000 |
-| `npm run seed` | Regenerates the synthetic sample data and resets the app to the demo starting state |
-| `npm run reset-demo` | Resets the app to the demo starting state without touching the data files |
+| `npm run seed` / `npm run reset-demo` | Resets the app to the demo starting state, on Spectra's documents when `data/spectra` is present (private), otherwise on the synthetic data |
+| `npm run seed:synthetic` | Regenerates the synthetic sample data and loads the synthetic demo (what GitHub and the end-to-end tests use) |
+| `npm run seed:spectra` | Loads the demo on Spectra's documents (needs the private `data/Sample data` and `data/spectra` folders) |
 | `npm run typecheck` | Checks types |
 | `npm run lint` | Checks code style |
 | `npm test` | Unit, integration, invariant and golden tests (Vitest) |

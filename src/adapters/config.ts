@@ -1,13 +1,17 @@
 // What: reads settings from environment variables once, checks them with Zod, and fills in local defaults.
 // Who calls it: getDeps() in src/services/deps.ts, scripts and tests (tests pass their own values to loadConfig).
 // To extend: add the variable to EnvSchema, to AppConfig, and to .env.example with a one-line explanation.
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 
 const EnvSchema = z.object({
   DATABASE_URL: z.string().default("file:./storage/orderflow.db"),
-  NAVISION_DIR: z.string().default("data/navision"),
-  INBOX_DIR: z.string().default("data/inbox"),
+  // Which demo data: "spectra" (Spectra's real documents, private, in data/spectra), "synthetic" (made-up data, in the repo)
+  // or "auto" (Spectra's when its pack is on this computer). NAVISION_DIR and INBOX_DIR, when set, win over this.
+  DATA_PACK: z.enum(["auto", "spectra", "synthetic"]).default("auto"),
+  NAVISION_DIR: z.string().optional(),
+  INBOX_DIR: z.string().optional(),
   STORAGE_DIR: z.string().default("storage"),
   APP_BASE_URL: z.string().default("http://localhost:3000"),
   APPROVAL_LINK_SECRET: z.string().min(8).default("local-demo-secret-change-me"),
@@ -30,6 +34,8 @@ const EnvSchema = z.object({
 });
 
 export type AppConfig = {
+  /** The demo data in use. "spectra" = Spectra's real sample documents (data/spectra, never committed). */
+  dataPack: "spectra" | "synthetic";
   /** Where PDFs are kept: a local folder (storageDir) or an Amazon S3 bucket. */
   storage: { backend: "local" } | { backend: "s3"; bucket: string; region: string };
   /** How messages leave: only the Outbox table, or the Outbox table plus email through Amazon SES. */
@@ -73,9 +79,15 @@ function resolveDatabaseUrl(rootDir: string, url: string): string {
   return "file:" + absolute(rootDir, url.slice("file:".length));
 }
 
+/** Spectra's pack counts as present when its Navision data and its demo scenario are both there (see data/README.md). */
+export function spectraPackPresent(rootDir: string): boolean {
+  return existsSync(path.join(rootDir, "data", "spectra", "navision", "items.json")) && existsSync(path.join(rootDir, "data", "spectra", "scenario.json"));
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env, rootDir: string = process.cwd()): AppConfig {
   const parsed = EnvSchema.parse({
     DATABASE_URL: env.DATABASE_URL || undefined,
+    DATA_PACK: env.DATA_PACK || undefined,
     NAVISION_DIR: env.NAVISION_DIR || undefined,
     INBOX_DIR: env.INBOX_DIR || undefined,
     STORAGE_DIR: env.STORAGE_DIR || undefined,
@@ -103,10 +115,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (!databaseUrl.startsWith("file:") && !databaseUrl.startsWith("mysql://")) {
     throw new Error('DATABASE_URL must start with "file:" (SQLite on this computer) or "mysql://" (Amazon RDS). A value set in your terminal wins over .env.');
   }
+  const dataPack = parsed.DATA_PACK === "auto" ? (spectraPackPresent(rootDir) ? "spectra" : "synthetic") : parsed.DATA_PACK;
+  const dataFolder = dataPack === "spectra" ? "data/spectra" : "data";
   return {
+    dataPack,
     databaseUrl,
-    navisionDir: absolute(rootDir, parsed.NAVISION_DIR),
-    inboxDir: absolute(rootDir, parsed.INBOX_DIR),
+    navisionDir: absolute(rootDir, parsed.NAVISION_DIR ?? `${dataFolder}/navision`),
+    inboxDir: absolute(rootDir, parsed.INBOX_DIR ?? `${dataFolder}/inbox`),
     storageDir: absolute(rootDir, parsed.STORAGE_DIR),
     appBaseUrl: parsed.APP_BASE_URL.replace(/\/$/, ""),
     approvalLinkSecret: parsed.APPROVAL_LINK_SECRET,

@@ -21,25 +21,30 @@ You can drop any PDF into `data/inbox/` and it will show up on the Inbox page (a
 
 ## Spectra's real sample data (received December 2026)
 
-Spectra sent three sets of real documents. They are in `data/Sample data/` on the team's own computers and are **never committed** (the repository is public; `.gitignore` excludes the folder and everything derived from it in `data/spectra/`). Get the folder from a teammate, not from GitHub.
+Spectra sent three sets of real documents. They are in `data/Sample data/` on the team's own computers and are **never committed** (the repository is public; `.gitignore` excludes the folder and everything built from it in `data/spectra/`). Get both folders from a teammate, not from GitHub. Which data is original, assumed or fabricated: [docs/DATA_SOURCES.md](../docs/DATA_SOURCES.md) (public, no values) and `data/spectra/PROVENANCE.md` (private, every value).
 
-What was received, and what the app does with it:
+What is in the private `data/spectra/` folder:
 
-| Received | How the app uses it |
+| File or folder | What it is |
 |---|---|
-| Text-based PDFs: a customer PO, Spectra's proforma invoices, commercial invoices and packing lists (Navision printouts), a house air waybill, two Singapore cargo clearance permits, two bank payment documents, a vendor tax invoice | Read by layout templates in `src/adapters/extractor/default/templates/`, offline. Checked by 16 private golden cases. |
-| Scanned PDFs (vendor purchase sets, a signed invoice, a certificate, a WhatsApp screenshot) | No text layer: shown as "type not recognised" for a person to handle (ASSUMPTIONS A20). Amazon Textract is the planned reader. |
-| Emails (.eml) and a spreadsheet (.xlsx) | Not imported: the briefing says documents arrive as PDFs. Read by the team for context only. |
-| No Navision export | `data/spectra/navision/` (private) holds only what the documents state: customers, and items with the last price Spectra quoted. Stock and purchase prices are `null` (unknown), never invented. |
+| `navision/` | Navision data built from the documents. Spectra sent no export, so stock, most purchase prices and one goods receipt are assumed; each record's `_source` says which. |
+| `scenario.json` | The demo: the history the seed replays on the real dates, the demo's "now" (28 Oct 2026, 10:00) and the PDFs left in the Inbox. |
+| `fabricated/` | `po-variants.json` and the four FABRICATED POs built from it by `scripts/spectra/build-pack.ts`. |
+| `inbox/` | Rebuilt by every seed from `scenario.json`. |
+| `golden/` | Golden cases on the real documents and the fabricated POs. |
+| `DEMO_SCRIPT.md`, `PROVENANCE.md` | The demo script with the exact inputs, and the provenance register. |
+| `demo.test.ts`, `spectraSample.test.ts` | Private tests: the whole demo step by step, and story checks on single documents. |
 
-Run the app on the real samples:
+How the app chooses its data: `DATA_PACK` in `.env` is `auto` by default, which means Spectra's pack when `data/spectra/scenario.json` is present and the synthetic data otherwise. Leave `NAVISION_DIR` and `INBOX_DIR` unset; when set, they win, and the seed stops if they point at the other pack.
 
-1. Put the folder at `data/Sample data/` and the private `data/spectra/` folder next to it (both from a teammate).
-2. `npm run seed:spectra`: copies the PDFs into a private inbox and empties the database (no demo history; real time, not the demo clock).
-3. In `.env`: `NAVISION_DIR="data/spectra/navision"` and `INBOX_DIR="data/spectra/inbox"`. Then `npm run dev` and import documents from the Inbox.
-4. Back to the synthetic demo: remove those two lines and run `npm run reset-demo`.
+| Command | Does |
+|---|---|
+| `npm run seed` or `npm run reset-demo` | The demo on whichever pack `DATA_PACK` chooses. |
+| `npm run seed:spectra` | Forces Spectra's pack. |
+| `npm run seed:synthetic` | Forces the synthetic demo (and rewrites the synthetic files). |
+| `npm run test:golden:spectra` | Golden cases on the real and fabricated documents, always read offline. |
 
-Tests on the real samples (they skip themselves where the private data is missing, for example on GitHub): `npm run test:golden:spectra` and `data/spectra/spectraSample.test.ts` (private, like the data). The golden run always uses the offline reader, so client documents are not sent to an outside service.
+Scanned PDFs have no text layer: the offline reader says "type not recognised" for a person to handle (ASSUMPTIONS A20). Amazon Textract is the planned reader. Emails and the spreadsheet are not imported (the briefing says PDFs); the demo history uses the dates and facts they state.
 
 ## Swapping in more of Spectra's data later
 
@@ -50,7 +55,7 @@ When more arrives (for example a Navision export or the six months of history):
 3. **Documents.** Put real PDFs in the inbox folder. The default reader was written for our generated layouts, so expect missing fields on real layouts. Either add the real labels to `src/adapters/extractor/default/layouts.ts`, or switch on the LLM extractor (`EXTRACTOR=llm`), or use Textract and Bedrock once on AWS.
 4. **Golden dataset.** For each real sample you want to keep as a regression test, add a case to a copy of `golden/cases.json` by hand: the file, the type it should be detected as, the field values a careful person reads from it, and the flags it should raise. Do not paste the app's own output as the expectation: a person must check it.
 5. **KPI replay.** Produce `replay/orders.json` in the shape of `scripts/sample-data/replayTypes.ts` from the real timestamps: when each PO arrived, when its order was created in Navision, when an SPR was submitted and decided, and the promised and actual ship dates. Then `npm run replay` compares the solution with the real baseline instead of the invented one.
-6. From then on use `npm run reset-demo` (not `npm run seed`, which would write the synthetic files again).
+6. Record what was received, and what is still assumed, in `data/spectra/PROVENANCE.md` and `docs/DATA_SOURCES.md`.
 
 ## Why the PDFs look the way they do
 

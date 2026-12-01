@@ -28,6 +28,7 @@ export default defineConfig({
     timeout: 300_000,
     stdout: "pipe",
     env: {
+      DATA_PACK: "synthetic", // the end-to-end tests are written for the synthetic demo, which is in the repository
       DATABASE_URL: "file:./.e2e/orderflow.db",
       NAVISION_DIR: ".e2e/navision",
       INBOX_DIR: ".e2e/inbox",

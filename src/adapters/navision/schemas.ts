@@ -58,6 +58,7 @@ export const PurchaseOrderSchema = z.object({
   orderDate: isoDate,
   forCustomerPoNumber: z.string().nullable(),
   documentsDueAt: z.string().nullable(),
+  requiredDocuments: z.array(z.enum(["invoice", "packing_list", "awb_bl", "import_permit"])).optional(),
   paymentDueDate: isoDate,
   paid: z.boolean(),
   currency: z.string().length(3),

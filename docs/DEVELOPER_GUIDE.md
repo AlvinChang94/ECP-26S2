@@ -188,7 +188,7 @@ Goal: a warning when a PO line orders fewer units than the item's minimum order 
    // in checkCustomerPo:
    if (lookup?.item) flags.push(...checkPrice(line, lookup.item, po.currency), ...checkMinimumQuantity(line, lookup.item));
    ```
-6. Sample data: add `minOrderQty: 50` to one item in `ITEMS` in [scripts/sample-data/master.ts](../scripts/sample-data/master.ts), then `npm run seed` (it rewrites `data/navision/items.json`). For a golden case, add one in [scripts/sample-data/golden.ts](../scripts/sample-data/golden.ts) next to the other PO cases and run `npm run test:golden`.
+6. Sample data: add `minOrderQty: 50` to one item in `ITEMS` in [scripts/sample-data/master.ts](../scripts/sample-data/master.ts), then `npm run seed:synthetic` (it rewrites `data/navision/items.json`). For a golden case, add one in [scripts/sample-data/golden.ts](../scripts/sample-data/golden.ts) next to the other PO cases and run `npm run test:golden`.
 
 **See it:** import a PO with a small quantity of that item: the review page shows the new warning with its reason. Nothing else needs changing: `FlagCard`, the override form and the audit log work for every flag code.
 
@@ -206,7 +206,7 @@ The sample POs already print "Delivery required by" (layout A) or "Required by" 
    ```ts
    requestedDeliveryDate: { labels: ["Delivery required by", "Required by"] },
    ```
-4. [scripts/sample-data/pdfs.ts](../scripts/sample-data/pdfs.ts): in `renderCustomerPo`, add `requestedDeliveryDate: spec.deliveryRequiredBy ?? null` to the `fields` it returns. The golden cases take their expected values from there, so `npm run seed` updates `data/golden/cases.json`.
+4. [scripts/sample-data/pdfs.ts](../scripts/sample-data/pdfs.ts): in `renderCustomerPo`, add `requestedDeliveryDate: spec.deliveryRequiredBy ?? null` to the `fields` it returns. The golden cases take their expected values from there, so `npm run seed:synthetic` updates `data/golden/cases.json`.
 5. To use it: add `requestedDeliveryDate` to `CustomerPo` and `toCustomerPo()` in [src/domain/po/types.ts](../src/domain/po/types.ts), then, for example, offer it as the suggested promised ship date in `loadPoReview()` (`suggestedShipDate`). Keep it a suggestion: a person still sets the promised ship date.
 
 **See it:** `npm run test:golden` shows the new field in the extraction accuracy table; the review page shows it with a highlight on the PDF.
@@ -218,7 +218,7 @@ The sample POs already print "Delivery required by" (layout A) or "Required by" 
 3. [src/adapters/extractor/default/layouts.ts](../src/adapters/extractor/default/layouts.ts): its `titleKeywords` (how the classifier recognises it) and field labels.
 4. If it belongs to a shipment: set `routesTo: "shipment"` and add it to `SHIPMENT_DOCUMENT_TYPES` (and, if it is required, to `REQUIRED_DOCUMENTS`) in [src/domain/shipment/assess.ts](../src/domain/shipment/assess.ts). The shipment router in `intake.ts` handles every type that routes to a shipment, so no new router is needed. A completely new destination would need a router in `ROUTERS` in [src/services/intake.ts](../src/services/intake.ts).
 
-**See it:** `npm run seed`, then `npm run test:golden`: the new type appears in the "Extraction accuracy by document type" table. Upload the PDF on the Inbox page: it is detected and can be confirmed.
+**See it:** `npm run seed:synthetic`, then `npm run test:golden`: the new type appears in the "Extraction accuracy by document type" table. Upload the PDF on the Inbox page: it is detected and can be confirmed.
 
 ### 3.4 Add a screen and a navigation link (vendor list)
 
@@ -409,7 +409,7 @@ Real documents (a new customer's PO, another bank's slip) are read by small temp
 | `Port 3000 is in use` | Another dev server is running. | Stop it, or `npx next dev -p 3001` and set `APP_BASE_URL=http://localhost:3001` so approval links point at it. |
 | Type error: the route is not in `AppRoutes`, or `PageProps` is unknown | Route types are generated from the folders. | `npm run typecheck` (runs `next typegen`), or restart `npm run dev`. |
 | Approval page says the link has expired or was already used | Links expire after 48 hours (on the demo clock) and work once. | Open the SPR as Priya and click "Send a new approval link", or `npm run reset-demo`. |
-| Your edits to `data/navision/*.json` disappeared | `npm run seed` regenerates every sample file. | Use `npm run reset-demo` (keeps the files), or change the generator in `scripts/sample-data`. |
+| Your edits to `data/navision/*.json` disappeared | `npm run seed:synthetic` regenerates every sample file. | Use `npm run reset-demo` (keeps the files), or change the generator in `scripts/sample-data`. |
 | `npm run test:e2e`: `Executable doesn't exist` | Playwright's browser is not installed. | `npx playwright install chromium` |
 
 Also worth knowing: a scanned PDF without a text layer is "Type not recognised" with no fields (assumption A20). Choose the type and type the values by hand; Amazon Textract is the planned fix. A server action that catches every error will swallow Next.js's redirect: use `runAction()`.

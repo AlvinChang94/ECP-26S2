@@ -7,8 +7,9 @@ import path from "node:path";
 const root = process.cwd();
 const workspace = path.join(root, ".e2e");
 const dataDir = path.join(root, "data");
+const navisionDir = path.join(dataDir, "navision");
 
-if (!existsSync(path.join(dataDir, "navision", "items.json"))) {
+if (!existsSync(path.join(navisionDir, "items.json"))) {
   console.error('The sample data is missing. Run "npm run seed:synthetic" once before the end-to-end tests.');
   process.exit(1);
 }
@@ -16,7 +17,7 @@ if (!existsSync(path.join(dataDir, "navision", "items.json"))) {
 rmSync(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 mkdirSync(workspace, { recursive: true });
 // The Navision JSON files without anything exported earlier, and the PDFs waiting in the Inbox.
-cpSync(path.join(dataDir, "navision"), path.join(workspace, "navision"), { recursive: true, filter: (from) => !from.includes(`${path.sep}export${path.sep}`) });
-mkdirSync(path.join(workspace, "navision", "export"), { recursive: true });
+const exportDir = path.join(navisionDir, "export");
+cpSync(navisionDir, path.join(workspace, "navision"), { recursive: true, filter: (from) => from !== exportDir });
 cpSync(path.join(dataDir, "inbox"), path.join(workspace, "inbox"), { recursive: true });
 console.log("End-to-end workspace prepared in .e2e (a private copy of data/navision and data/inbox).");

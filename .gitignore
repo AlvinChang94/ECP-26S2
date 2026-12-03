@@ -46,8 +46,7 @@ next-env.d.ts
 /storage/
 
 # files the app writes for "Navision" (re-created by approving exports)
-/data/navision/export/*
-!/data/navision/export/.gitkeep
+/data/navision/export/
 
 # KPI replay output
 /reports/

@@ -73,8 +73,6 @@ export async function generateSampleData(dataDir: string): Promise<GenerationSum
     purchaseOrders: DEMO_PURCHASE_ORDERS,
     goodsReceipts: DEMO_GOODS_RECEIPTS,
   });
-  await mkdir(path.join(dataDir, "navision", "export"), { recursive: true });
-  await writeFile(path.join(dataDir, "navision", "export", ".gitkeep"), "", "utf8");
 
   // 2. Golden dataset, with its own small Navision folder so tests never depend on the demo files.
   const golden = await buildGoldenDataset();

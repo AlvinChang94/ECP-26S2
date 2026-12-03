@@ -5,7 +5,7 @@
 | Folder | What it is | Who reads it |
 |---|---|---|
 | `navision/` | "Our form of Navision": `items`, `customers`, `vendors`, `customerOrders`, `purchaseOrders`, `goodsReceipts`, `staff` as JSON | The app, through `FileNavisionGateway`, on every request |
-| `navision/export/` | Files the app wrote for Navision after a person approved a preview. Not in git. | You, to see what was exported (also shown on the Mock Navision page) |
+| `navision/export/` | Created when someone first approves an export. Contains the exported Navision files and is ignored by Git. | You, to see what was exported (also shown on the Mock Navision page) |
 | `inbox/` | PDFs waiting in the simulated email and WhatsApp inbox, plus `manifest.json` (channel, sender, time) | The Inbox page |
 | `seed/` | PDFs the seed script feeds through the app to build the demo history (ORD-1031 to ORD-1042) | `npm run seed`, `npm run reset-demo` |
 | `golden/` | The golden dataset: `cases.json` (expected type, fields and flags per PDF), `context.json`, `files/`, and its own `navision/` folder | `npm run test:golden`, `npm test` |

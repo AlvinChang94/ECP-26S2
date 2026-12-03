@@ -28,7 +28,7 @@ function exportedFiles(): string[] {
   if (!existsSync(root)) return [];
   const walk = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.relative(root, path.join(dir, entry.name))]));
-  return walk(root).filter((file) => file !== ".gitkeep");
+  return walk(root);
 }
 
 describe("INVARIANT: no export without an approved preview", () => {

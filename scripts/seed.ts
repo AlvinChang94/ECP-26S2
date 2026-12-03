@@ -102,7 +102,7 @@ async function main(): Promise<void> {
   const exportDir = path.join(config.navisionDir, "export");
   if (existsSync(exportDir)) {
     for (const name of readdirSync(exportDir)) {
-      if (name !== ".gitkeep") rmSync(path.join(exportDir, name), { recursive: true, force: true });
+      rmSync(path.join(exportDir, name), { recursive: true, force: true });
     }
   }
   console.log("3. Uploaded files and the Navision export folder cleared.");

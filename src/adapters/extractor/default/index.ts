@@ -1,24 +1,41 @@
-// What: the default DocumentExtractor: pdf.js text with positions, a keyword classifier and label-based field reading.
+// What: the default DocumentExtractor: pdf.js text with positions, known real-world layouts (templates), then a keyword classifier and label rules.
 // Who calls it: getDeps() when EXTRACTOR is "default" (the normal case); the LLM extractor also falls back to it.
-// To extend: it is written for our generated sample layouts. New layouts need new labels in layouts.ts, or a different extractor.
+// To extend: a new real layout gets a template in ./templates; our generated sample layouts are described in layouts.ts.
 import type { DocumentType } from "@/domain/documents";
 import { type PdfText, readPdfText } from "../pdfText";
 import type { Classification, DocumentExtractor, ExtractionResult, PdfInput } from "../types";
 import { classifyText } from "./classifier";
 import { parseByLayout } from "./labelParser";
+import { findTemplate } from "./templates";
+import { toFields } from "./templates/helpers";
+
+/** A recognised layout is a strong signal, but a person still confirms the type. */
+const TEMPLATE_CONFIDENCE = 0.97;
 
 export class DefaultExtractor implements DocumentExtractor {
-  readonly name = "default (pdf.js text and label rules)";
+  readonly name = "default (pdf.js text, known layouts and label rules)";
 
   /** classify() and extract() are usually called one after the other for the same bytes, so the text is read once. */
   private readonly textCache = new WeakMap<Uint8Array, Promise<PdfText>>();
 
   async classify(pdf: PdfInput): Promise<Classification> {
-    return classifyText(await this.read(pdf));
+    const text = await this.read(pdf);
+    const template = findTemplate(text);
+    if (template) {
+      return { type: template.type, confidence: TEMPLATE_CONFIDENCE, reasons: [`The layout is recognised: ${template.name}.`] };
+    }
+    return classifyText(text);
   }
 
   async extract(pdf: PdfInput, type: DocumentType): Promise<ExtractionResult> {
-    return { type, fields: parseByLayout(await this.read(pdf), type) };
+    const text = await this.read(pdf);
+    // A known layout is read by its template, but only for the type a person chose: a different type means the generic rules.
+    const template = findTemplate(text);
+    if (template && template.type === type) {
+      const { header, rows } = template.read(text);
+      return { type, fields: toFields(type, header, rows) };
+    }
+    return { type, fields: parseByLayout(text, type) };
   }
 
   /** Also used by the LLM extractor, which sends this text (with positions) to the model. */

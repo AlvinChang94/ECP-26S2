@@ -14,10 +14,11 @@ export const ItemSchema = z.object({
   itemNo: z.string().min(1),
   description: z.string(),
   vendorId: z.string().min(1),
-  price: moneyText,
-  purchasePrice: moneyText,
+  // null = Navision gave no figure. The app then says so instead of checking against a made-up number.
+  price: moneyText.nullable(),
+  purchasePrice: moneyText.nullable(),
   currency: z.string().length(3),
-  stockQty: quantity,
+  stockQty: quantity.nullable(),
 });
 export const ItemsFileSchema = z.object({ _note: note, items: z.array(ItemSchema) });
 
@@ -57,6 +58,7 @@ export const PurchaseOrderSchema = z.object({
   orderDate: isoDate,
   forCustomerPoNumber: z.string().nullable(),
   documentsDueAt: z.string().nullable(),
+  requiredDocuments: z.array(z.enum(["invoice", "packing_list", "awb_bl", "import_permit"])).optional(),
   paymentDueDate: isoDate,
   paid: z.boolean(),
   currency: z.string().length(3),

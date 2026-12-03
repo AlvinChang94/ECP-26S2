@@ -18,6 +18,7 @@ import {
   type ReconciliationRow,
   REQUIRED_DOCUMENTS,
   type RequiredDocumentKey,
+  requiredDocumentsFor,
   SHIPMENT_DOCUMENT_TYPES,
   type ShipmentStatus,
 } from "@/domain/shipment/assess";
@@ -192,12 +193,19 @@ export async function loadShipmentView(deps: Pick<Deps, "db" | "navision" | "con
   let ordered: QtyLine[] | null = null;
   let received: QtyLine[] | null = null;
   let goodsReceipt: NavGoodsReceipt | null = null;
+  let required: RequiredDocumentKey[] | undefined;
   if (direction === "inbound") {
     const facts = await readInboundFacts(deps.navision, shipment.reference);
     ({ ordered, received, goodsReceipt } = facts);
+    // The vendor PO in Navision may say which documents this purchase needs (a local delivery needs fewer).
+    required = facts.purchaseOrder?.requiredDocuments;
   } else {
     const fulfilment = await getFulfilment(deps, shipment.reference);
     ordered = fulfilment ? fulfilment.lines.map((line) => ({ partNo: line.itemNo, quantity: line.ordered })) : null;
+    // Assumption A42: goods for a customer in Singapore are collected or delivered locally: no air waybill or permit.
+    const order = await deps.db.order.findUnique({ where: { orderNo: shipment.reference } });
+    const customer = order?.customerName ? await deps.navision.getCustomerByName(order.customerName) : null;
+    required = requiredDocumentsFor({ local: customer?.country.trim().toLowerCase() === "singapore" });
   }
 
   const dueAt = target ? target.dueAt : shipment.dueDate;
@@ -211,6 +219,7 @@ export async function loadShipmentView(deps: Pick<Deps, "db" | "navision" | "con
     dueAt,
     now,
     alertWindowHours: deps.config.documentAlertWindowHours,
+    required,
   });
   const flags = sortFlags(attachDecisions(assessment.flags, await listFlagDecisions(deps, "shipment", shipment.shipmentNo)));
   return {
@@ -274,6 +283,12 @@ export async function listUnmatchedDocuments(deps: Pick<Deps, "db">): Promise<Un
 function referenceOn(type: DocumentType, values: FieldValues): string | null {
   const key = DOCUMENT_SPECS[type].referenceField;
   return key ? (values[key] ?? null) : null;
+}
+
+/** Every number on the document that may name its shipment: the main reference first, then Spectra's SO number. */
+function referencesOn(type: DocumentType, values: FieldValues): string[] {
+  const keys = [DOCUMENT_SPECS[type].referenceField, ...(DOCUMENT_SPECS[type].extraReferenceFields ?? [])];
+  return keys.flatMap((key) => (key && values[key] ? [values[key] as string] : []));
 }
 
 function referenceNotFound(fileName: string, reference: string | null): Flag {
@@ -384,7 +399,11 @@ export async function attachShipmentDocument(deps: Pick<Deps, "db" | "navision" 
   const loaded = await loadDocumentRow(deps, document);
   requireThat(loaded.type, "Confirm the document type first.");
   const reference = referenceOn(loaded.type, loaded.values);
-  const target = await resolveShipmentTarget(deps, reference);
+  // Try each number the document carries (for example the customer's PO number, then Spectra's SO number).
+  let target: ShipmentTarget | null = null;
+  for (const candidate of referencesOn(loaded.type, loaded.values)) {
+    target ??= await resolveShipmentTarget(deps, candidate);
+  }
   if (!target) {
     await recordAudit(deps, {
       actor: SYSTEM_ACTOR,

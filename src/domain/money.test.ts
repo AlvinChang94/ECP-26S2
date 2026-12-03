@@ -9,6 +9,7 @@ import {
   marginPercent,
   moneyEquals,
   parseMoney,
+  normalizeCurrency,
   parseQuantity,
   percentDifference,
   sumMoney,
@@ -89,11 +90,32 @@ describe("parseQuantity", () => {
     ["200", 200],
     ["1,000", 1000],
     [" 5 ", 5],
+    // As Spectra's Navision printouts write whole quantities.
+    ["308.00", 308],
+    ["308.", 308],
   ])("reads %s", (text, expected) => {
     expect(parseQuantity(text)).toBe(expected);
   });
 
-  it.each([["2.5"], ["-3"], ["ten"], [""], [null]])("returns null for %s", (text) => {
+  it.each([["2.5"], ["17.2000"], ["-3"], ["ten"], [""], [null], ["."]])("returns null for %s", (text) => {
     expect(parseQuantity(text)).toBeNull();
   });
 });
+
+describe("normalizeCurrency", () => {
+  it.each([
+    ["USD", "USD"],
+    ["usd", "USD"],
+    ["United States Dollar", "USD"],
+    ["US Dollars", "USD"],
+    ["US$", "USD"],
+    ["Singapore  Dollar", "SGD"],
+    ["NPR", "NPR"],
+    ["Peso", "PESO"], // unknown names are not guessed
+    ["", null],
+    [null, null],
+  ])("%s -> %s", (text, expected) => {
+    expect(normalizeCurrency(text)).toBe(expected);
+  });
+});
+

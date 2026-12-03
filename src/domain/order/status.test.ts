@@ -58,6 +58,14 @@ describe("deriveOrderStatus: status, owner and next action", () => {
     // name, state, flags, expected status, owner, next action
     ["cancelled", order({ cancelled: true }), [], "cancelled", null, "None: the order was cancelled."],
     ["every unit delivered", order({ fulfilment: { state: "complete", totalOrdered: 100, totalDelivered: 100 } }), [], "shipped", null, "None: every unit has been delivered."],
+    [
+      "every unit released before the advance payment: Finance still follows the money up",
+      order({ payment: "awaiting", paymentLate: true, fulfilment: { state: "complete", totalOrdered: 308, totalDelivered: 308 } }),
+      [],
+      "awaiting_payment",
+      "Farah Lim",
+      "Review and send the payment reminder for PI-1042",
+    ],
     ["a new PO with nothing to fix and no ship date", order({ exported: false, promisedShipDate: null, payment: "not_invoiced", fulfilment: null }), [], "in_review", "Sam Tan", "Set the promised ship date and approve the export preview"],
     ["a new PO with nothing to fix and a ship date", order({ exported: false, payment: "not_invoiced", fulfilment: null }), [], "in_review", "Sam Tan", "Approve the export preview"],
     ["a new PO with two findings", order({ exported: false, payment: "not_invoiced", fulfilment: null }), [priceFinding, partFinding], "in_review", "Sam Tan", "Fix or override 2 findings on the customer PO"],
@@ -194,6 +202,11 @@ describe("customerUpdate: one line from a template", () => {
     ["ready", order(), "Payment received. Your order is being prepared for shipment. Promised ship date: 27 Nov 2026."],
     ["past the promised date", order({ promisedShipDate: "2026-11-10" }), "Payment received. Your order is being prepared for shipment. We have passed the promised ship date of 10 Nov 2026 and will confirm a new date."],
     ["shipped", order({ fulfilment: { state: "complete", totalOrdered: 100, totalDelivered: 100 } }), "Order ORD-1042 (your PO BD-PO-5521) has shipped in full."],
+    [
+      "shipped before the advance payment",
+      order({ payment: "awaiting", fulfilment: { state: "complete", totalOrdered: 100, totalDelivered: 100 } }),
+      "Your order has shipped in full. Payment for proforma invoice PI-1042 is still outstanding.",
+    ],
     ["cancelled", order({ cancelled: true }), "Order ORD-1042 (your PO BD-PO-5521) has been cancelled."],
   ] as const)("%s", (_name, state, expected) => {
     expect(line(state)).toBe(expected);

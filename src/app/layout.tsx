@@ -7,7 +7,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Spectra OrderFlow (proof of concept)",
-  description: "Purchase and sales order automation proof of concept. Synthetic sample data only.",
+  description: "Purchase and sales order automation proof of concept, on sample data (see docs/DATA_SOURCES.md).",
 };
 
 // Every page reads live data (database, Navision files, the demo clock), so nothing is cached or pre-built.

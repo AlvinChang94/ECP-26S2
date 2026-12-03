@@ -50,15 +50,30 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
   const overview = await getOrderOverview(deps, orderNo);
   const status = overview.result;
   const current = versions.find((version) => version.id === order.currentPoVersionId);
+  // An order the customer placed by email starts from Spectra's own proforma invoice: it is already in Navision and has no PO versions.
+  const proforma = versions.length === 0 ? await deps.db.document.findFirst({ where: { routedKind: "proforma", routedId: orderNo }, orderBy: { createdAt: "desc" } }) : null;
   const open = order.status === "open";
   const canRecordDelivery = open && (persona.role === "sales" || persona.role === "purchase");
 
   return (
     <>
-      <PageHeader title={`${orderNo}: ${order.customerName ?? "customer not read"}`} subtitle={`Customer PO ${order.poNumber ?? "(number not read)"} · received ${formatDateTime(order.receivedAt)}`}>
-        <Link className="btn btn-secondary" href={`/orders/${orderNo}/review`}>
-          Review the PO
-        </Link>
+      <PageHeader
+        title={`${orderNo}: ${order.customerName ?? "customer not read"}`}
+        subtitle={
+          proforma
+            ? `Ordered without a PO document · started from Spectra's proforma invoice, received ${formatDateTime(order.receivedAt)}`
+            : `Customer PO ${order.poNumber ?? "(number not read)"} · received ${formatDateTime(order.receivedAt)}`
+        }
+      >
+        {proforma ? (
+          <Link className="btn btn-secondary" href={`/documents/${proforma.id}`}>
+            Open the proforma invoice
+          </Link>
+        ) : (
+          <Link className="btn btn-secondary" href={`/orders/${orderNo}/review`}>
+            Review the PO
+          </Link>
+        )}
         {open && current?.status === "draft" ? (
           <Link className="btn" href={`/orders/${orderNo}/preview`}>
             {current.kind === "cancellation" ? "Review the cancellation" : "Preview the export"}
@@ -168,7 +183,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
       <div className="grid-2">
         <div>
           <div className="card card-tight">
-            <div className="card-title">{exported ? "In Navision (last approved export)" : "Not exported yet"}</div>
+            <div className="card-title">{exported ? "In Navision (last approved export)" : proforma ? "In Navision (Spectra printed the proforma invoice)" : "Not exported yet"}</div>
             {exported ? (
               <table className="table">
                 <tbody>
@@ -196,6 +211,33 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                     <td className="muted">Proforma invoice</td>
                     <td>
                       {order.piNumber} <span className="muted">issued {formatDateTime(order.piIssuedAt)}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            ) : proforma ? (
+              <table className="table">
+                <tbody>
+                  <tr>
+                    <td className="muted">Customer</td>
+                    <td>
+                      {order.customerName} <span className="muted">({order.customerNo ?? "no customer card found"})</span>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="muted">Total (from the proforma invoice)</td>
+                    <td>
+                      {order.currency} {displayMoney(order.totalAmount)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="muted">Payment terms</td>
+                    <td>{order.paymentTerms === "advance" ? "Advance payment" : "Credit"}</td>
+                  </tr>
+                  <tr>
+                    <td className="muted">Proforma invoice</td>
+                    <td>
+                      <Link href={`/documents/${proforma.id}`}>{order.piNumber}</Link> <span className="muted">issued {formatDateTime(order.piIssuedAt)}</span>
                     </td>
                   </tr>
                 </tbody>

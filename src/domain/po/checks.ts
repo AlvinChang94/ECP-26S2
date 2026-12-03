@@ -195,27 +195,38 @@ function checkPrice(line: PoLine, item: NavItem, poCurrency: string | null): Fla
   if (parseMoney(line.unitPrice) === null) return [];
   const field = lineKey(line.index, "unitPrice");
   const label = lineLabel(line);
+  const navisionPrice = item.price;
+  if (navisionPrice === null) {
+    return [
+      makeFlag({
+        code: "NAVISION_VALUE_UNKNOWN",
+        field,
+        reason: `${label}: Navision has no sales price for ${item.itemNo}, so the PO price ${displayMoney(line.unitPrice)} could not be checked.`,
+        values: [item.itemNo, "price"],
+      }),
+    ];
+  }
   if (poCurrency && poCurrency.toUpperCase() !== item.currency.toUpperCase()) {
     return [
       makeFlag({
         code: "PRICE_MISMATCH",
         field,
         reason: `${label}: the PO is in ${poCurrency} but the Navision price for ${item.itemNo} is in ${item.currency}, so the prices cannot be compared. Check the currency.`,
-        values: [line.unitPrice, item.price, poCurrency, item.currency],
+        values: [line.unitPrice, navisionPrice, poCurrency, item.currency],
       }),
     ];
   }
-  if (moneyEquals(line.unitPrice, item.price)) return [];
-  const percent = percentDifference(line.unitPrice, item.price);
+  if (moneyEquals(line.unitPrice, navisionPrice)) return [];
+  const percent = percentDifference(line.unitPrice, navisionPrice);
   const direction = percent && percent.startsWith("-") ? `${percent.slice(1)}% lower` : `${percent}% higher`;
   return [
     makeFlag({
       code: "PRICE_MISMATCH",
       field,
-      reason: `${label}: the PO unit price ${displayMoney(line.unitPrice)} differs from the Navision price ${displayMoney(item.price)} for ${item.itemNo} (${direction}). Change the price, or accept the difference with a reason, for example a special deal.`,
-      values: [line.unitPrice, item.price],
-      suggestion: { label: `Use ${displayMoney(item.price)}`, field, value: item.price, source: "navision" },
-      data: { poPrice: line.unitPrice as string, navisionPrice: item.price, percent: percent ?? "" },
+      reason: `${label}: the PO unit price ${displayMoney(line.unitPrice)} differs from the Navision price ${displayMoney(navisionPrice)} for ${item.itemNo} (${direction}). Change the price, or accept the difference with a reason, for example a special deal.`,
+      values: [line.unitPrice, navisionPrice],
+      suggestion: { label: `Use ${displayMoney(navisionPrice)}`, field, value: navisionPrice, source: "navision" },
+      data: { poPrice: line.unitPrice as string, navisionPrice, percent: percent ?? "" },
     }),
   ];
 }
@@ -233,17 +244,29 @@ function checkStock(po: CustomerPo, context: PoCheckContext): Flag[] {
   }
   const flags: Flag[] = [];
   for (const { item, ordered, firstLine } of totals.values()) {
-    if (ordered <= item.stockQty) continue;
-    const shortBy = ordered - item.stockQty;
-    const partial = partialShipmentAllowed(po) ? ` The customer allows partial shipment, so ${item.stockQty} can ship now.` : "";
+    const stockQty = item.stockQty;
+    if (stockQty === null) {
+      flags.push(
+        makeFlag({
+          code: "NAVISION_VALUE_UNKNOWN",
+          field: lineKey(firstLine.index, "quantity"),
+          reason: `${item.itemNo}: Navision has no stock figure, so the ${ordered} ordered could not be checked against stock.`,
+          values: [item.itemNo, "stock"],
+        }),
+      );
+      continue;
+    }
+    if (ordered <= stockQty) continue;
+    const shortBy = ordered - stockQty;
+    const partial = partialShipmentAllowed(po) ? ` The customer allows partial shipment, so ${stockQty} can ship now.` : "";
     flags.push(
       makeFlag({
         code: "QTY_EXCEEDS_STOCK",
         field: lineKey(firstLine.index, "quantity"),
-        reason: `${item.itemNo}: ${ordered} ordered on this PO, ${item.stockQty} in stock: short by ${shortBy}.${partial} An SPR can be raised for the shortage.`,
-        values: [item.itemNo, ordered, item.stockQty],
+        reason: `${item.itemNo}: ${ordered} ordered on this PO, ${stockQty} in stock: short by ${shortBy}.${partial} An SPR can be raised for the shortage.`,
+        values: [item.itemNo, ordered, stockQty],
         followUp: { kind: "raise_spr", partNo: item.itemNo, quantity: shortBy },
-        data: { itemNo: item.itemNo, ordered: String(ordered), stock: String(item.stockQty), shortBy: String(shortBy) },
+        data: { itemNo: item.itemNo, ordered: String(ordered), stock: String(stockQty), shortBy: String(shortBy) },
       }),
     );
   }

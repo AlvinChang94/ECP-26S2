@@ -2,10 +2,10 @@
 // Who calls it: scripts/generate-sample-data.ts writes the result to data/replay; scripts/replay.ts measures the KPIs from it.
 // To extend: change the probabilities below. Every number here is invented test data, not a measurement of Spectra.
 import Decimal from "decimal.js";
-import type { NavGoodsReceipt, NavItem, NavPurchaseOrder } from "../../src/domain/navision";
+import type { NavGoodsReceipt, NavPurchaseOrder } from "../../src/domain/navision";
 import { formatMoney, toMoney } from "../../src/domain/money";
 import { customerBlock } from "./golden";
-import { CUSTOMERS, ITEMS, itemByNo, SELLER_NAME, SYNTHETIC_NOTE, UNKNOWN_CUSTOMERS, VENDORS } from "./master";
+import { CUSTOMERS, ITEMS, itemByNo, SELLER_NAME, SYNTHETIC_NOTE, UNKNOWN_CUSTOMERS, VENDORS, type SampleItem } from "./master";
 import { type PricedLine, renderCustomerPo, renderInvoice, renderPackingList } from "./pdfs";
 import type { ReplayFile, ReplayOrder, ReplayReceipt, ReplaySeededError } from "./replayTypes";
 import { createRng, type Rng } from "./rng";
@@ -46,7 +46,7 @@ const UNLISTED_PARTS = ["ZX-9907", "QQ-00417", "VV-3105", "JK-88021"];
 /** Parts with little or no stock: kept out of ordinary lines, and used for the seeded "quantity above stock" cases. */
 const LOW_STOCK_ITEMS = ["EF-9", "UPS-650", "NAS-2B", "PRJ-X20", "TC-LBL4", "RAM-16D4"];
 
-function safeQuantity(rng: Rng, item: NavItem): number {
+function safeQuantity(rng: Rng, item: SampleItem): number {
   // Stay well below the stock on hand so that only the seeded cases exceed it.
   return rng.int(1, Math.max(1, Math.min(60, Math.floor(item.stockQty * 0.3))));
 }
@@ -66,7 +66,7 @@ export async function buildReplayDataset(): Promise<ReplayDataset> {
 
     // Lines: one to three different catalogue items at the Navision price.
     const lineCount = rng.int(1, 3);
-    const chosen: NavItem[] = [];
+    const chosen: SampleItem[] = [];
     while (chosen.length < lineCount) {
       const item = rng.pick(ITEMS);
       if (!chosen.includes(item) && !LOW_STOCK_ITEMS.includes(item.itemNo)) chosen.push(item);

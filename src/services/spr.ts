@@ -26,7 +26,7 @@ type SprJob = { entityId: string; payloadJson: string };
 
 // ------------------------------------------------------------------------------------- pre-fill from Navision
 
-export type PartLookup = { item: NavItem; vendor: NavVendor | null; stockQty: number };
+export type PartLookup = { item: NavItem; vendor: NavVendor | null; stockQty: number | null };
 
 /** What Navision knows about a part number. Null when the part is not there: then nothing is filled in. */
 export async function lookupPart(deps: Pick<Deps, "navision">, partNo: string): Promise<PartLookup | null> {
@@ -39,7 +39,7 @@ export async function lookupPart(deps: Pick<Deps, "navision">, partNo: string): 
 
 const EvidenceSchema = z.object({
   capturedAt: z.string(),
-  stockQty: z.number(),
+  stockQty: z.number().nullable(),
   lastPurchasePrice: z.string(),
   currency: z.string(),
   demandQty: z.number(),
@@ -130,7 +130,7 @@ async function buildEvidence(deps: Pick<Deps, "db" | "navision" | "clock">, spr:
   }
   return {
     capturedAt: deps.clock.now().toISOString(),
-    stockQty: part?.stockQty ?? 0,
+    stockQty: part ? part.stockQty : null,
     lastPurchasePrice: part?.item.purchasePrice ?? spr.unitPrice,
     currency: spr.currency,
     demandQty: demand.reduce((sum, line) => sum + line.quantity, 0),
@@ -169,6 +169,8 @@ export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "
   if (problem) throw new UserError(problem);
   const part = await lookupPart(deps, input.partNo);
   requireThat(part, `Part ${input.partNo.trim()} is not in Navision, so vendor and price cannot be filled in. Check the part number.`);
+  const unitPrice = part.item.purchasePrice;
+  requireThat(unitPrice, `Navision has no purchase price for ${part.item.itemNo}, so the SPR cannot be filled in. Add the price in Navision first.`);
 
   const sprNo = await nextReference(deps, "spr");
   await deps.db.spr.create({
@@ -179,7 +181,7 @@ export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "
       description: part.item.description,
       vendorId: part.item.vendorId,
       vendorName: part.vendor?.name ?? part.item.vendorId,
-      unitPrice: part.item.purchasePrice,
+      unitPrice,
       currency: part.item.currency,
       quantity: input.quantity as number,
       reason: input.reason.trim(),

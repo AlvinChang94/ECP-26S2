@@ -54,3 +54,7 @@ next-env.d.ts
 
 # private copy of the sample data and database used by the end-to-end tests
 /.e2e/
+
+# Spectra's real sample documents and everything derived from them. Client data: never commit it (the repository is public).
+/data/Sample data/
+/data/spectra/

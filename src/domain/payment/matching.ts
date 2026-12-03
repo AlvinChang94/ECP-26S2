@@ -3,7 +3,7 @@
 // To extend: add a rule as a flag here. The result is only evidence for Finance; nothing is ever marked paid by this code.
 import type { FieldValues } from "../fields";
 import { type Flag, makeFlag } from "../flags";
-import { displayMoney, formatMoney, parseMoney } from "../money";
+import { displayMoney, formatMoney, normalizeCurrency, parseMoney } from "../money";
 
 /** A PI that has been issued and not yet confirmed paid. */
 export type OpenInvoice = {
@@ -42,7 +42,8 @@ export function toProofData(values: FieldValues): ProofData {
   return {
     payerName: values.payerName ?? null,
     amount: values.amount ?? null,
-    currency: values.currency ?? null,
+    // Compared as an ISO code: a bank may write "United States Dollar" where the PI says "USD".
+    currency: normalizeCurrency(values.currency),
     paymentDate: values.paymentDate ?? null,
     reference: values.reference ?? null,
     bankReference: values.bankReference ?? null,

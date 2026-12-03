@@ -1,0 +1,29 @@
+// What: the list of known real-world document layouts. The default extractor tries these before its generic label rules.
+// Who calls it: src/adapters/extractor/default/index.ts (classify and extract).
+// To extend: write a template file for the new layout, add it to TEMPLATES, add a golden case for a real sample (docs/DEVELOPER_GUIDE.md recipe 3.10).
+import type { PdfText } from "../../pdfText";
+import { customerPoWithSupplierBlock } from "./customerPo";
+import type { LayoutTemplate } from "./helpers";
+import { arabicTransferStatement, hsbcDocumentaryCreditAdvice, transferSummary } from "./payments";
+import { spectraCommercialInvoice, spectraPackingList, spectraProformaInvoice } from "./spectraNavision";
+import { cargoClearancePermit, houseAirWaybill } from "./transport";
+import { vendorTaxInvoice } from "./vendorInvoice";
+
+/** Most specific first: the first template whose matches() is true is used. */
+export const TEMPLATES: LayoutTemplate[] = [
+  spectraProformaInvoice,
+  spectraCommercialInvoice,
+  spectraPackingList,
+  customerPoWithSupplierBlock,
+  houseAirWaybill,
+  cargoClearancePermit,
+  arabicTransferStatement,
+  transferSummary,
+  hsbcDocumentaryCreditAdvice,
+  vendorTaxInvoice,
+];
+
+export function findTemplate(text: PdfText): LayoutTemplate | null {
+  if (text.items.length === 0) return null;
+  return TEMPLATES.find((template) => template.matches(text)) ?? null;
+}

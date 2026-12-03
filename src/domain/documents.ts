@@ -45,7 +45,8 @@ export type FieldSpec = {
   enteredByStaff?: boolean;
 };
 
-export type RouteKind = "order" | "payment" | "shipment" | "filed";
+/** proforma: Spectra's own PI (its Navision sales order) records the real PI number and amount, or the order itself when the customer ordered by email. */
+export type RouteKind = "order" | "proforma" | "payment" | "shipment" | "filed";
 
 export type DocumentTypeSpec = {
   type: DocumentType;
@@ -54,6 +55,8 @@ export type DocumentTypeSpec = {
   routesTo: RouteKind;
   /** The field holding the number that links this document to an order, PI or vendor PO. */
   referenceField: string | null;
+  /** Other fields that may link it when the main reference is empty or names nothing (Spectra's SO number on its own invoices). */
+  extraReferenceFields?: string[];
   fields: FieldSpec[];
   /** Columns of the line table, if the document has one. Keys become "lines[0].partNo", "lines[1].partNo", ... */
   lineFields: FieldSpec[];
@@ -96,7 +99,7 @@ export const DOCUMENT_SPECS: Record<DocumentType, DocumentTypeSpec> = {
   proforma_invoice: {
     type: "proforma_invoice",
     label: "Proforma invoice (PI)",
-    routesTo: "filed",
+    routesTo: "proforma",
     referenceField: "poNumber",
     fields: [
       { key: "piNumber", label: "PI number", kind: "text", required: true },
@@ -148,9 +151,11 @@ export const DOCUMENT_SPECS: Record<DocumentType, DocumentTypeSpec> = {
       { key: "invoiceDate", label: "Invoice date", kind: "date" },
       { key: "vendorName", label: "Issued by", kind: "text" },
       { key: "poNumber", label: "PO reference", kind: "text", required: true },
+      { key: "salesOrderNo", label: "Spectra sales order (SO)", kind: "text" },
       { key: "currency", label: "Currency", kind: "text" },
       { key: "totalAmount", label: "Total", kind: "money" },
     ],
+    extraReferenceFields: ["salesOrderNo"],
     lineFields: PRICED_LINE_FIELDS,
   },
   packing_list: {
@@ -164,7 +169,9 @@ export const DOCUMENT_SPECS: Record<DocumentType, DocumentTypeSpec> = {
       { key: "shipperName", label: "Shipper", kind: "text" },
       { key: "consigneeName", label: "Consignee", kind: "text" },
       { key: "poNumber", label: "PO reference", kind: "text", required: true },
+      { key: "salesOrderNo", label: "Spectra sales order (SO)", kind: "text" },
     ],
+    extraReferenceFields: ["salesOrderNo"],
     lineFields: [...QUANTITY_LINE_FIELDS, { key: "cartons", label: "Cartons", kind: "integer" }],
   },
   goods_receipt: {

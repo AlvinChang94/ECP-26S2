@@ -21,7 +21,10 @@ export const VENDORS: NavVendor[] = [
 ];
 
 /** price = what customers pay; purchasePrice = what the vendor charges. Stock is the quantity on hand. */
-export const ITEMS: NavItem[] = [
+/** Our synthetic items always have every figure (real Navision data may not: NavItem allows null). */
+export type SampleItem = NavItem & { price: string; purchasePrice: string; stockQty: number };
+
+export const ITEMS: SampleItem[] = [
   { itemNo: "AB1234X", description: "USB-C docking station 11-in-1", vendorId: "V001", price: "12.40", purchasePrice: "10.10", currency: "USD", stockQty: 160 },
   { itemNo: "CD-77", description: "HDMI cable 2 m", vendorId: "V001", price: "8.10", purchasePrice: "5.90", currency: "USD", stockQty: 900 },
   { itemNo: "EF-9", description: "27-inch monitor", vendorId: "V002", price: "140.00", purchasePrice: "118.00", currency: "USD", stockQty: 45 },
@@ -83,7 +86,7 @@ export const STAFF: StaffDirectory = {
   warehouseContact: { name: "Warehouse team", email: "warehouse@spectra.example" },
 };
 
-export function itemByNo(itemNo: string): NavItem {
+export function itemByNo(itemNo: string): SampleItem {
   const item = ITEMS.find((candidate) => candidate.itemNo === itemNo);
   if (!item) throw new Error(`Sample data refers to an unknown item: ${itemNo}`);
   return item;

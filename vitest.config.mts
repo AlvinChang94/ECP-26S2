@@ -10,7 +10,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
+    // data/spectra holds the tests on Spectra's real samples: private and git-ignored, so they run on the team's computers only.
+    include: ["src/**/*.test.ts", "tests/**/*.test.ts", "data/spectra/**/*.test.ts"],
     // Each test file runs in its own process: the SQLite driver is a native module.
     pool: "forks",
     testTimeout: 30_000,

@@ -76,6 +76,11 @@ function findPattern(text: PdfText, pattern: RegExp): Found | null {
   return null;
 }
 
+/** For the layout templates: a found value (or null) as an extracted field, highlighted on its whole text item. */
+export function toField(key: string, kind: FieldKind, found: { value: string; item: PdfTextItem } | null): ExtractedField {
+  return field(key, kind, found ? { ...found, box: found.item.box } : null);
+}
+
 function field(key: string, kind: FieldKind, found: Found | null): ExtractedField {
   if (!found) return { key, value: null, page: null, bbox: null, confidence: 0 };
   return {

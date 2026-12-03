@@ -64,12 +64,12 @@ export default async function NavisionPage() {
                 <td>{item.description}</td>
                 <td>{data.vendors.find((vendor) => vendor.vendorId === item.vendorId)?.name ?? item.vendorId}</td>
                 <td className="right">
-                  {item.currency} {displayMoney(item.price)}
+                  {item.price === null ? <span className="muted">not known</span> : `${item.currency} ${displayMoney(item.price)}`}
                 </td>
                 <td className="right">
-                  {item.currency} {displayMoney(item.purchasePrice)}
+                  {item.purchasePrice === null ? <span className="muted">not known</span> : `${item.currency} ${displayMoney(item.purchasePrice)}`}
                 </td>
-                <td className="right">{item.stockQty}</td>
+                <td className="right">{item.stockQty ?? <span className="muted">not known</span>}</td>
               </tr>
             ))}
           </tbody>

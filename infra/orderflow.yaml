@@ -7,7 +7,7 @@
 #   - EC2: one Amazon Linux 2023 server running the Next.js app (set up by infra/ec2/setup.sh from the Git repository)
 #   - Amazon RDS for MySQL 8.4: the app's database, encrypted, TLS required, password kept in Secrets Manager
 #   - Amazon S3: a private, encrypted, versioned bucket for the PDFs (POs, proofs of payment, shipping documents)
-#   - Amazon SES: the sender identity for approval links (story 3) and payment and warehouse messages (story 4)
+#   - Amazon SES: approval links, payment and warehouse messages, and shipment and ship-date alerts
 #   - Amazon EventBridge Scheduler: runs the due jobs (SPR reminders, hand-overs, alerts) every few minutes
 #   - AWS Secrets Manager, an AWS Budgets cost alert, and a CloudWatch alarm that recovers the server if its host fails
 AWSTemplateFormatVersion: "2010-09-09"
@@ -498,7 +498,7 @@ Resources:
   JobsSchedule:
     Type: AWS::Scheduler::Schedule
     Properties:
-      Description: Runs OrderFlow's due jobs (SPR reminders and hand-overs, payment and document reminders, alerts)
+      Description: Runs OrderFlow's due jobs, including shipment document reminders and order ship-date alerts.
       ScheduleExpression: !Ref JobsRate
       FlexibleTimeWindow: { Mode: "OFF" }
       State: ENABLED
@@ -537,6 +537,12 @@ Outputs:
     Value: !Ref DataPackBucket
   DatabaseEndpoint:
     Value: !GetAtt Database.Endpoint.Address
+  DatabaseInstanceId:
+    Description: The RDS instance that stores order and shipment records.
+    Value: !Ref Database
+  JobsScheduleName:
+    Description: The EventBridge schedule that triggers due jobs for this stack.
+    Value: !Ref JobsSchedule
   SesNote:
     Description: Reminder
     Value: !Sub "Click the SES verification emails sent to ${SenderEmail} and ${DemoInbox}, or no email can be sent."

@@ -11,8 +11,12 @@ import { S3FileStore, type S3Sender } from "@/adapters/s3FileStore";
 import { SesNotifier, type SesSender } from "@/adapters/sesNotifier";
 import { jobsSecretMatches } from "@/app/_lib/jobsAuth";
 import type { OutgoingMessage } from "@/domain/notifications";
+import { buildDeps, readClockOffsetMs } from "@/services/deps";
+import { confirmDocumentType, ingestDocument } from "@/services/intake";
+import { getOrderOverview } from "@/services/orderDashboard";
 import { sendDraft } from "@/services/outbox";
-import { createWorkspace, FARAH, PROJECT_ROOT, type TestWorkspace } from "../helpers/workspace";
+import { getShipment, recordResolution } from "@/services/shipments";
+import { createWorkspace, FARAH, PETER, PROJECT_ROOT, readDataFile, type TestWorkspace } from "../helpers/workspace";
 
 describe("AWS settings", () => {
   const load = (env: Record<string, string>) => loadConfig(env, PROJECT_ROOT);
@@ -217,3 +221,55 @@ describe("the MySQL schema for Amazon RDS", () => {
     expect(() => execFileSync(process.execPath, [path.join(PROJECT_ROOT, "scripts", "make-mysql-schema.mjs"), "--check"], { stdio: "pipe" })).not.toThrow();
   });
 });
+
+it("keeps a shipment resolution, linked PDF and order status when server setup runs again", async () => {
+  const workspace = createWorkspace({ navision: "demo" });
+  const env = {
+    RUST_LOG: "info", // Enable migration-engine diagnostics even if the parent process uses a quieter log level.
+    DATA_PACK: "synthetic",
+    DATABASE_URL: `file:${path.join(workspace.dir, "server.db")}`,
+    NAVISION_DIR: workspace.navisionDir,
+    INBOX_DIR: workspace.deps.config.inboxDir,
+    STORAGE_DIR: workspace.deps.config.storageDir,
+    STORAGE_BACKEND: "local",
+    NOTIFIER: "outbox",
+    EXTRACTOR: "default",
+  };
+  const config = loadConfig(env, PROJECT_ROOT);
+  const initialize = () => execFileSync(process.execPath, ["--import", "tsx", "scripts/seed.ts", "--initialize"], {
+    cwd: PROJECT_ROOT,
+    env: { ...process.env, ...env },
+    encoding: "utf8",
+  });
+  const deps = buildDeps(config, workspace.clock);
+  const replacementDeps = buildDeps(config, workspace.clock);
+  try {
+    expect(initialize()).toContain("Demo history loaded");
+    expect((await getOrderOverview(deps, "ORD-1042")).result.status).toBe("blocked");
+
+    const shipment = await getShipment(deps, "SHP-0004");
+    const variance = shipment.flags.find((flag) => flag.code === "QTY_VARIANCE");
+    if (!variance) throw new Error("Demo shipment is missing its quantity finding.");
+    const reason = "Vendor confirmed a follow-up delivery for the five missing units.";
+    await recordResolution(deps, PETER, { shipmentNo: "SHP-0004", fingerprint: variance.fingerprint, reason });
+    const fileName = "awb-pacific-components-po-8341.pdf";
+    const bytes = readDataFile(`inbox/${fileName}`);
+    const { documentId } = await ingestDocument(deps, PETER, { bytes, fileName, channel: "upload", sender: PETER.name });
+    await confirmDocumentType(deps, PETER, documentId, "awb_bl");
+    const clockOffset = await readClockOffsetMs(deps.db);
+    await deps.db.$disconnect();
+
+    expect(initialize()).toContain("Demo already initialized");
+    const persisted = await getShipment(replacementDeps, "SHP-0004");
+    expect(persisted.flags.find((flag) => flag.code === "QTY_VARIANCE")?.decision?.reason).toBe(reason);
+    expect(persisted.checklist.find((item) => item.key === "awb_bl")?.status).toBe("present");
+    const document = await replacementDeps.db.document.findUniqueOrThrow({ where: { id: documentId } });
+    expect(await replacementDeps.files.get(document.fileKey)).toEqual(bytes);
+    expect(await readClockOffsetMs(replacementDeps.db)).toBe(clockOffset);
+    expect((await getOrderOverview(replacementDeps, "ORD-1042")).result.status).toBe("ready_to_ship");
+  } finally {
+    await deps.db.$disconnect();
+    await replacementDeps.db.$disconnect();
+    await workspace.cleanup();
+  }
+}, 30_000);

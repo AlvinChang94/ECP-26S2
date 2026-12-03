@@ -58,8 +58,8 @@ export type NavPurchaseOrder = {
   documentsDueAt: string | null;
   /** The shipping documents this purchase needs, when not all four (a local delivery by road needs no air waybill or permit). */
   requiredDocuments?: ("invoice" | "packing_list" | "awb_bl" | "import_permit")[];
-  paymentDueDate: string; // YYYY-MM-DD
-  paid: boolean;
+  paymentDueDate: string | null; // YYYY-MM-DD, when known
+  paid: boolean | null; // null when no payment record was provided
   currency: string;
   totalAmount: string;
   lines: NavPurchaseLine[];

@@ -6,13 +6,56 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { FakeClock } from "../src/adapters/clock";
 import { loadConfig } from "../src/adapters/config";
+import type { Db } from "../src/adapters/db";
 import { pinDemoClock } from "../src/services/clockControl";
-import { buildDeps } from "../src/services/deps";
+import { buildDeps, CLOCK_OFFSET_SETTING } from "../src/services/deps";
 import { generateSampleData } from "./sample-data/generate";
 import { DEMO_NOW } from "./sample-data/master";
 import { seedDemoScenario } from "./seed-scenario";
 import { buildSpectraInbox } from "./spectra/inbox";
 import { loadSpectraScenario, seedSpectraScenario } from "./spectra/scenario";
+
+const DEMO_SEED_CLAIM = "demoSeedClaim";
+
+/** The database survives an EC2 replacement and is the source of truth for demo initialization. */
+async function claimDemoInitialization(db: Db): Promise<boolean> {
+  // Previous versions also wrote the clock offset as their final seed step.
+  if (await db.appSetting.findUnique({ where: { key: CLOCK_OFFSET_SETTING } })) return false;
+
+  const [initialization, existingOrder, existingDocument, existingShipment, existingAudit] = await Promise.all([
+    db.appSetting.findUnique({ where: { key: DEMO_SEED_CLAIM } }),
+    db.order.findFirst({ select: { orderNo: true } }),
+    db.document.findFirst({ select: { id: true } }),
+    db.shipment.findFirst({ select: { shipmentNo: true } }),
+    db.auditEvent.findFirst({ select: { id: true } }),
+  ]);
+  if (initialization || existingOrder || existingDocument || existingShipment || existingAudit) {
+    throw new Error("Demo initialization found existing or partially loaded data. Inspect the database before running an explicit demo reset.");
+  }
+
+  // The primary key prevents two starting servers from replaying the seed against the same database.
+  await db.appSetting.create({ data: { key: DEMO_SEED_CLAIM, value: "claimed" } });
+  return true;
+}
+
+async function emptyDemoDatabase(db: Db): Promise<void> {
+  await db.auditEvent.deleteMany();
+  await db.outboxMessage.deleteMany();
+  await db.scheduledJob.deleteMany();
+  await db.approvalToken.deleteMany();
+  await db.spr.deleteMany();
+  await db.paymentProof.deleteMany();
+  await db.shipmentDocument.deleteMany();
+  await db.shipment.deleteMany();
+  await db.delivery.deleteMany();
+  await db.flagDecision.deleteMany();
+  await db.partAlias.deleteMany();
+  await db.poVersion.deleteMany();
+  await db.order.deleteMany();
+  await db.document.deleteMany();
+  await db.counter.deleteMany();
+  await db.appSetting.deleteMany();
+}
 
 async function main(): Promise<void> {
   try {
@@ -23,18 +66,22 @@ async function main(): Promise<void> {
   // Which demo: --spectra or --synthetic choose; otherwise DATA_PACK decides (Spectra's real documents when their private pack is here).
   const forced = process.argv.includes("--spectra") ? "spectra" : process.argv.includes("--synthetic") ? "synthetic" : undefined;
   const config = loadConfig(forced ? { ...process.env, DATA_PACK: forced } : process.env);
+  if (config.dataPack === "spectra-originals" || process.env.DATA_PACK === "spectra-originals") {
+    throw new Error("Use the original-document import for the presentation workspace. Resetting demo data is disabled there.");
+  }
   const spectra = config.dataPack === "spectra";
   console.log(spectra ? "Demo data: Spectra's real sample documents (data/spectra, private)." : "Demo data: synthetic (made up, in the repository).");
   // config.ts only accepts file: (SQLite) or mysql:// (Amazon RDS). A DATABASE_URL set in the terminal wins over .env,
   // so a wrong one is usually left over from another project: say so plainly.
   const mysql = config.databaseUrl.startsWith("mysql://");
+  const initialize = process.argv.includes("--initialize");
+  const resetMysql = process.argv.includes("--reset-mysql");
+  if (initialize && resetMysql) throw new Error("Choose either --initialize or --reset-mysql.");
   console.log(`Database: ${mysql ? config.databaseUrl.replace(/\/\/[^@]*@/, "//***@") : config.databaseUrl} (${mysql ? "MySQL" : "SQLite"}).`);
-  // The seed empties every table. On MySQL that must be asked for explicitly, so a DATABASE_URL left over from another
-  // project (set in the terminal, which wins over .env) can never wipe that project's database.
-  if (mysql && !process.argv.includes("--reset-mysql")) {
+  if (mysql && !initialize && !resetMysql) {
     console.error(
-      "DATABASE_URL points at a MySQL database. The seed empties every table, so it only runs on MySQL with --reset-mysql\n" +
-        "(the AWS server does this once on first start). On a laptop you normally want SQLite: clear DATABASE_URL in your terminal\n" +
+      "DATABASE_URL points at a MySQL database. Use --initialize for first boot or --reset-mysql to explicitly empty and reseed it.\n" +
+        "On a laptop you normally want SQLite: clear DATABASE_URL in your terminal\n" +
         "(Command Prompt: set DATABASE_URL=   PowerShell: Remove-Item Env:DATABASE_URL) so .env is used.",
     );
     process.exit(1);
@@ -66,7 +113,7 @@ async function main(): Promise<void> {
     console.log("1. Sample data files kept as they are.");
   }
 
-  // 2. Database: create the file and tables if needed (Prisma keeps the migration history), then empty every table.
+  // 2. Apply migrations before checking if this database has already been initialized.
   if (!mysql) mkdirSync(path.dirname(config.databaseUrl.slice("file:".length)), { recursive: true });
   // MySQL has its own migrations (prisma/mysql), generated from the same models.
   execSync(mysql ? "npx prisma migrate deploy --config prisma.mysql.config.ts" : "npx prisma migrate deploy", {
@@ -78,42 +125,36 @@ async function main(): Promise<void> {
   const clock = new FakeClock(demoNow);
   const deps = buildDeps(config, clock);
   const db = deps.db;
-  await db.auditEvent.deleteMany();
-  await db.outboxMessage.deleteMany();
-  await db.scheduledJob.deleteMany();
-  await db.approvalToken.deleteMany();
-  await db.spr.deleteMany();
-  await db.paymentProof.deleteMany();
-  await db.shipmentDocument.deleteMany();
-  await db.shipment.deleteMany();
-  await db.delivery.deleteMany();
-  await db.flagDecision.deleteMany();
-  await db.partAlias.deleteMany();
-  await db.poVersion.deleteMany();
-  await db.order.deleteMany();
-  await db.document.deleteMany();
-  await db.counter.deleteMany();
-  await db.appSetting.deleteMany();
-  console.log("2. Database emptied.");
+  try {
+    if (initialize) {
+      if (!(await claimDemoInitialization(db))) {
+        console.log("Demo already initialized. Existing records and the demo clock were kept.");
+        return;
+      }
+    } else {
+      await emptyDemoDatabase(db);
+      console.log("2. Database emptied.");
 
-  // 3. Uploaded files and everything the app wrote for Navision. (With S3 the old PDFs stay in the bucket: they are stored
-  //    under their content hash, so the seed simply writes the same objects again.)
-  rmSync(path.join(config.storageDir, "documents"), { recursive: true, force: true });
-  const exportDir = path.join(config.navisionDir, "export");
-  if (existsSync(exportDir)) {
-    for (const name of readdirSync(exportDir)) {
-      rmSync(path.join(exportDir, name), { recursive: true, force: true });
+      // 3. Clear the local copies. S3 PDFs are stored under their content hash.
+      rmSync(path.join(config.storageDir, "documents"), { recursive: true, force: true });
+      const exportDir = path.join(config.navisionDir, "export");
+      if (existsSync(exportDir)) {
+        for (const name of readdirSync(exportDir)) {
+          rmSync(path.join(exportDir, name), { recursive: true, force: true });
+        }
+      }
+      console.log("3. Uploaded files and the Navision export folder cleared.");
     }
+
+    // 4. Replay the scripted history through the real services, on a simulated clock.
+    const report = scenario ? await seedSpectraScenario(deps, clock, scenario) : await seedDemoScenario(deps, clock, path.join(dataDir, "seed"));
+    console.log(`4. Demo history loaded: ${report}`);
+
+    // 5. Pin the demo clock after the whole replay succeeds. Its durable offset also marks completion.
+    await pinDemoClock(deps, demoNow);
+  } finally {
+    await db.$disconnect();
   }
-  console.log("3. Uploaded files and the Navision export folder cleared.");
-
-  // 4. Replay the scripted history through the real services, on a simulated clock.
-  const report = scenario ? await seedSpectraScenario(deps, clock, scenario) : await seedDemoScenario(deps, clock, path.join(dataDir, "seed"));
-  console.log(`4. Demo history loaded: ${report}`);
-
-  // 5. From now on the app's clock is real time shifted so that "now" is the demo's starting moment.
-  await pinDemoClock(deps, demoNow);
-  await db.$disconnect();
   const singapore = demoNow.toLocaleString("en-GB", { timeZone: "Asia/Singapore", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   console.log(`5. Demo clock set to ${singapore} (Singapore time).`);
   console.log('Done. Start the app with "npm run dev" and open http://localhost:3000. The demo steps are in docs/DEMO_SCRIPT.md.');

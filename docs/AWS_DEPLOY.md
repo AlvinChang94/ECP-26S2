@@ -14,8 +14,8 @@ The laptop version keeps working exactly as before: with no AWS settings, `npm r
 | Database: MySQL 8.4, encrypted, TLS required, private subnets, daily backups (1 day kept on the free plan) | RDS for MySQL | Every story |
 | PDFs (POs, proofs of payment, shipping documents): private, encrypted, versioned | S3 | Story 4 (proofs), stories 1 and 5 |
 | Spectra's data pack (their sample documents and what the team built from them): a second private, encrypted, versioned bucket the server can only read | S3, Systems Manager Parameter Store (the bucket's name) | The Spectra demo ([DATA_SOURCES.md](DATA_SOURCES.md)) |
-| Email: Janet's approval link and reminders, payment reminders, the warehouse notice | SES | Stories 3 and 4 |
-| Due jobs every 5 minutes: SPR reminders at 24 and 48 hours, hand-over at 72 | EventBridge Scheduler + Systems Manager | Story 3 (and the alerts of stories 4 to 6) |
+| Email: approvals, payment reminders, warehouse notices, shipment document requests and ship-date alerts | SES | Stories 3 to 6 |
+| Due jobs every 5 minutes: SPR reminders, payment reminders, shipment document deadlines and ship-date risk alerts | EventBridge Scheduler + Systems Manager | Stories 3 to 6 |
 | Database password, approval-link secret, jobs secret | Secrets Manager | Server setup |
 | Network: VPC, public subnets for the server, private subnets for the database | VPC | |
 | Monthly budget alert; automatic recovery if the server's host fails | Budgets, CloudWatch | |
@@ -73,6 +73,24 @@ Open `AppUrl` (for example `http://54.x.x.x:3000`).
 
 The **Outbox** page still lists every message. On AWS it also shows whether SES accepted it, or why not.
 
+## Demo stories 5 and 6 on the team stack
+
+These steps use the team's existing stack and the synthetic demo. Use its `AppUrl`, `DocumentBucketName`, `DatabaseInstanceId` and `JobsScheduleName` outputs. The full example starts with `ORD-1042` blocked and the `PO-8341` air waybill still in the Inbox. Confirm that starting state before presenting.
+
+1. **Story 6, find the blocker.** As Sam Tan, search the Order dashboard for `ORD-1042`. Show the promised date, ship-date risk, Peter Goh as owner, and the next action. Open the order to show the customer update and timeline, then follow the shipment task to `PO-8341`.
+2. **Story 5, review the shipment.** As Peter Goh, show 100 invoiced, 100 packed and 95 received. Show the missing AWB or BL and the permit waiting for confirmation. Click **Request document** beside AWB or BL. Show the new Outbox entry and its SES status, then show the test copy in the team's verified `DemoInbox`.
+3. **Save the review and upload the evidence.** Record a reason for the quantity finding, confirm the permit, then upload [the sample air waybill](../data/inbox/awb-pacific-components-po-8341.pdf) from **Inbox and upload** and confirm its type. Reopen the shipment and PDF. Show the resolution with Peter's name, the audit entry and the AWB or BL marked **Present**. Show the new `documents/` object in `DocumentBucketName`. The stored object key is `documents/<SHA-256 of the PDF>.pdf`.
+4. **Show persistence and the dashboard update.** Reopen the dashboard as Sam. `ORD-1042` becomes **Ready to ship** while its promised date is still ahead. The dashboard derives this from the saved shipment, decision and order data. With the team stack available for a demonstration restart, run `sudo systemctl restart orderflow` in Session Manager. Reopen the shipment and dashboard to show the resolution, uploaded PDF and derived status survived. `DatabaseInstanceId` identifies the RDS instance holding the records.
+5. **Show a fresh scheduled run and both alerts.** As Sam, follow [step 6 of the synthetic demo](DEMO_SCRIPT.md#6-a-new-po-from-email-to-navision-stories-1-and-2-as-sam) to approve a new order. Enter tomorrow's date according to the app's demo clock as the promised ship date. In **Receipts and shipments**, start tracking its order number with the required documents still missing. Wait for the next EventBridge invocation without using the clock or **Run due jobs** buttons. Open the resulting **Document due-date alert** and **Ship-date alert** in the Outbox and check the verified demo inbox. Match the time with **Systems Manager → Run Command → Command history**, where the scheduled command is named **OrderFlow due jobs**. Historical alerts from first boot stay in the Outbox. New alerts use SES.
+
+For the assessment, show the saved shipment and PDF after the restart for **Implementation**, the S3 object and scheduled command with its SES emails for **Cloud Native Development**, and the existing stack's resources alongside [infra/orderflow.yaml](../infra/orderflow.yaml) for **Infrastructure as Code**. Use the same order or shipment reference in the app, email and run output so the evidence can be followed across services.
+
+## Private presentation with original documents
+
+The originals workspace uses the reviewed originals manifest, the selected source PDFs and source-backed Navision records in `data/spectra-originals/`. Locally, set `DATA_PACK="spectra-originals"` in the ignored `.env.presentation` file, run `npm run presentation:import`, then `npm run presentation:preview`. The preview opens at `http://127.0.0.1:3221`. The import can be rerun against the same workspace without duplicating deliveries or PDFs.
+
+On AWS, `infra/ec2/setup-presentation.sh` installs a verified private release archive alongside the existing app. Run `python3 scripts/spectra/package-presentation.py /path/to/release.tar.gz` to build it and print its SHA-256. Stage the archive in the existing private data pack bucket, then use Systems Manager to invoke the installer with the downloaded archive and its SHA-256. The presentation has its own MySQL database, uses the existing private document bucket and binds to `127.0.0.1:3222`. It fetches the current RDS credentials from Secrets Manager at startup. Use a Session Manager port-forwarding session to that port. The presentation uses the Outbox and preserves the original app's database and EventBridge schedule. Dates and receipts missing from the documents stay unknown in the presentation.
+
 ## Looking inside the server
 
 There is no SSH and no open port 22. Use Session Manager (install the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) once):
@@ -119,7 +137,7 @@ aws ssm send-command --region ap-southeast-1 --instance-ids <InstanceId> --docum
 
 `orderflow-update` ([infra/ec2/update.sh](../infra/ec2/update.sh)) fetches the code, installs, applies new database migrations, builds and restarts. It never reloads the demo data. With continuous deployment switched on (below), a push to `main` does all of this for you.
 
-**A stack update can replace the server.** `AmiId` points at "the latest Amazon Linux 2023", and CloudFormation looks it up again on every update. When AWS has released a newer image since the last deploy, the update builds a new server (patched) on the same Elastic IP: the URL stays, but the new server runs its first boot again, which reseeds the database. Push the code first, because the new server clones the branch. Preview with `--no-execute-changeset` and look for `Replacement: True` on `AppInstance` if that matters.
+**A stack update can replace the server.** `AmiId` points at the latest Amazon Linux 2023 image. A replacement keeps the Elastic IP and runs setup from the branch it clones. Setup applies pending migrations and initializes demo history only on an empty database. The existing RDS records, demo clock and S3 PDFs stay available when the server is replaced. Merge the updated setup code before applying a change set that replaces the server. Preview with `--no-execute-changeset` and check `Replacement` for both `AppInstance` and `Database`. Mock Navision export files live on the server and should be downloaded before an instance replacement if needed.
 
 ## Continuous integration and deployment
 

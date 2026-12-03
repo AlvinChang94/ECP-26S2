@@ -140,8 +140,8 @@ describe("deriveOrderStatus: the delay reason", () => {
   it.each([
     ["shipment findings are quoted in full", order({ shipments: [blockedShipment] }), [shortReceipt, awbDue], "PC-4402: invoiced 100, packing list 100, received 95: 5 units short. AWB or BL is still missing and is due on 16 Nov 2026, 16:00 (in 7 hours)."],
     ["PO findings quote the first and count the rest", order({ exported: false, fulfilment: null }), [priceFinding, partFinding], "2 findings on the customer PO. Line 1: the PO unit price 11.90 differs from the Navision price 12.40. (and 1 more)"],
-    ["payment", order({ payment: "awaiting", daysWaitingForPayment: 9 }), [], "Payment for PI-1042 has not arrived (9 days waiting)."],
-    ["one day waiting uses the singular", order({ payment: "awaiting", daysWaitingForPayment: 1 }), [], "Payment for PI-1042 has not arrived (1 day waiting)."],
+    ["payment", order({ payment: "awaiting", daysWaitingForPayment: 9 }), [], "Finance has not confirmed payment for PI-1042 (9 days waiting)."],
+    ["one day waiting uses the singular", order({ payment: "awaiting", daysWaitingForPayment: 1 }), [], "Finance has not confirmed payment for PI-1042 (1 day waiting)."],
     ["proof received", order({ payment: "proof_received" }), [], "A proof of payment for PI-1042 has arrived, but Finance has not yet confirmed that the money is in the bank."],
     ["SPR", order({ sprs: [{ sprNo: "SPR-0004", status: "Submitted", assignedTo: "Janet", partNo: "EF-9", quantity: 15 }] }), [], "SPR-0004 (15 x EF-9) for this order is waiting for Janet's decision."],
     ["partly shipped", order({ fulfilment: { state: "partial", totalOrdered: 420, totalDelivered: 395 } }), [], "25 of 420 units have not shipped yet."],
@@ -205,7 +205,7 @@ describe("customerUpdate: one line from a template", () => {
     [
       "shipped before the advance payment",
       order({ payment: "awaiting", fulfilment: { state: "complete", totalOrdered: 100, totalDelivered: 100 } }),
-      "Your order has shipped in full. Payment for proforma invoice PI-1042 is still outstanding.",
+      "Your order was fulfilled in full. We are checking the payment record for proforma invoice PI-1042.",
     ],
     ["cancelled", order({ cancelled: true }), "Order ORD-1042 (your PO BD-PO-5521) has been cancelled."],
   ] as const)("%s", (_name, state, expected) => {

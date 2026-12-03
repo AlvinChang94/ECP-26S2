@@ -67,7 +67,10 @@ jobs:
           python-version: "3.12"
       - run: pip install cfn-lint
       - run: cfn-lint infra/orderflow.yaml infra/github-deploy-role.yaml
-      - run: bash -n infra/ec2/setup.sh infra/ec2/update.sh infra/ec2/run-jobs.sh
+      - run: |
+          for script in infra/ec2/*.sh; do
+            bash -n "$script"
+          done
 
   deploy:
     name: Deploy to AWS

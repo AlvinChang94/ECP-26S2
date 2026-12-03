@@ -30,6 +30,7 @@ yarn-error.log*
 # local env files
 .env*.local
 .env
+.env.presentation
 !.env.example
 
 # typescript
@@ -57,3 +58,4 @@ next-env.d.ts
 # Spectra's real sample documents and everything derived from them. Client data: never commit it (the repository is public).
 /data/Sample data/
 /data/spectra/
+/data/spectra-originals/

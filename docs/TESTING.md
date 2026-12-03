@@ -141,7 +141,11 @@ Checked by hand when the AWS version was built (25 November 2026):
 - MySQL 8.4 in Docker with `require_secure_transport=ON`: the MySQL migration applied over TLS; without the `sslaccept`/`sslcert` parameters Prisma refused (no TLS), which is why the server's `DATABASE_URL` carries them. The full demo seed (109 steps, all six stories) then ran on MySQL, the order dashboard matched the SQLite result exactly, and `POST /api/jobs/run` refused a missing or wrong secret and ran with the right one.
 - Not yet checked: a real deployment to AWS (S3, SES and the scheduler against the real services). That is row A1 of [MANUAL_TEST.md](MANUAL_TEST.md).
 
+On 3 December 2026, a disposable MySQL 8.4 instance enforced TLS while the full seed and the Story 5 and 6 demo ran. Rerunning initialization preserved the shipment resolution, linked PDF, dashboard status, clock and alert records. The jobs endpoint refused a missing secret and produced both alert types once for the same new order. The local run used filesystem storage and the Outbox. Live AWS service verification follows the [team-stack demo](AWS_DEPLOY.md#demo-stories-5-and-6-on-the-team-stack).
+
 ### 8. Spectra's real sample documents (private)
+
+The originals presentation browser rehearsal covered the shipment checklist, inbound receipt finding, signed collection, open payment action and dashboard. The same checks passed on AWS after a presentation-service restart. A download through the app matched the original PDF's SHA-256, and all 12 selected objects were present in the encrypted S3 document bucket. [Original-document presentation setup](AWS_DEPLOY.md#private-presentation-with-original-documents)
 
 These run only where the private folders exist (`data/Sample data/`, `data/spectra/`); they skip themselves elsewhere, including on GitHub.
 - `npm run test:golden:spectra`: 16 hand-checked cases on the text-based real documents (customer PO, proforma invoices, commercial invoices, packing lists, air waybill, permits, two bank payment documents, a vendor invoice). Always uses the offline reader. Result on 1 December 2026: 16 of 16, document type 16/16, fields 129/129. The templates were written from these same documents, so this shows they work, not how they will do on new ones.

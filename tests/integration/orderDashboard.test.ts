@@ -164,7 +164,7 @@ describe("ship-date alerts", () => {
 
     const [alert] = await listOutbox(workspace.deps, { type: "ship_date_alert" });
     expect(alert).toMatchObject({ toName: "Farah Lim", orderNo, status: "sent" });
-    expect(alert.body).toContain("Reason: Payment for PI-1001 has not arrived (4 days waiting).");
+    expect(alert.body).toContain("Reason: Finance has not confirmed payment for PI-1001 (4 days waiting).");
     expect(alert.body).toContain("Next action: Wait for the customer's payment for PI-1001");
     expect(await workspace.deps.db.auditEvent.count({ where: { action: "ship_date_alert", orderNo } })).toBe(1);
   });

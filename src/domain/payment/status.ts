@@ -63,7 +63,7 @@ function daysUntil(dueDate: string, now: Date): number {
 /** Unpaid vendor POs that are overdue or fall due within the next `windowDays` days, soonest first. */
 export function vendorPaymentsDue(purchaseOrders: NavPurchaseOrder[], now: Date, windowDays = 7): VendorPaymentDue[] {
   return purchaseOrders
-    .filter((order) => !order.paid)
+    .filter((order): order is NavPurchaseOrder & { paymentDueDate: string } => order.paid === false && order.paymentDueDate !== null)
     .map((order) => ({
       poNumber: order.poNumber,
       vendorName: order.vendorName,

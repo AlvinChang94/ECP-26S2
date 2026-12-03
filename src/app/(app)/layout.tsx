@@ -40,6 +40,7 @@ const NAVIGATION: { group: string; links: { href: string; label: string }[] }[] 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const persona = await requirePersona();
   const deps = await getDeps();
+  const usingOriginals = deps.config.dataPack === "spectra-originals";
 
   return (
     <div className="shell">
@@ -61,23 +62,31 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <header className="topbar">
           {/* Says which data is on screen (docs/DATA_SOURCES.md): Spectra's sample documents, or the made-up demo. */}
           <span className="badge badge-neutral" title={deps.config.dataPack === "spectra" ? "Fabricated documents say FABRICATED; assumed Navision values are listed in data/spectra/PROVENANCE.md." : undefined}>
-            {deps.config.dataPack === "spectra" ? "Demo workspace · Spectra's sample documents (some values assumed)" : "Demo workspace · synthetic sample data only"}
+            {{
+              spectra: "Demo workspace · Spectra's sample documents (some values assumed)",
+              "spectra-originals": "Presentation workspace · Original Spectra documents",
+              synthetic: "Demo workspace · synthetic sample data only",
+            }[deps.config.dataPack]}
           </span>
           <div className="row">
-            <span className="muted small">Simulated time</span>
+            <span className="muted small">{usingOriginals ? "Singapore time" : "Simulated time"}</span>
             <strong data-testid="demo-clock">{formatDateTime(deps.clock.now())}</strong>
-            <form action={advanceClockAction} className="inline-form">
-              <input type="hidden" name="hours" value="1" />
-              <button className="btn btn-secondary btn-small" type="submit" title="Demo tool: move the simulated time forward 1 hour and run due jobs">
-                +1 h
-              </button>
-            </form>
-            <form action={advanceClockAction} className="inline-form">
-              <input type="hidden" name="hours" value="24" />
-              <button className="btn btn-secondary btn-small" type="submit" title="Demo tool: move the simulated time forward 24 hours and run due jobs">
-                +24 h
-              </button>
-            </form>
+            {!usingOriginals && (
+              <>
+                <form action={advanceClockAction} className="inline-form">
+                  <input type="hidden" name="hours" value="1" />
+                  <button className="btn btn-secondary btn-small" type="submit" title="Demo tool: move the simulated time forward 1 hour and run due jobs">
+                    +1 h
+                  </button>
+                </form>
+                <form action={advanceClockAction} className="inline-form">
+                  <input type="hidden" name="hours" value="24" />
+                  <button className="btn btn-secondary btn-small" type="submit" title="Demo tool: move the simulated time forward 24 hours and run due jobs">
+                    +24 h
+                  </button>
+                </form>
+              </>
+            )}
             <form action={runJobsAction} className="inline-form">
               <button className="btn btn-secondary btn-small" type="submit" title="Run reminders and alerts that are due now">
                 Run due jobs

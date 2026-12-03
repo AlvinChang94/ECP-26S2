@@ -13,8 +13,10 @@ import { runDueJobs } from "@/services/jobs";
 /** Moves the simulated time forward, then runs whatever became due. Stays on the current page. */
 export async function advanceClockAction(formData: FormData): Promise<void> {
   const persona = await requirePersona();
+  const deps = await getDeps();
+  if (deps.config.dataPack === "spectra-originals") return;
   const hours = formNumber(formData, "hours") ?? 1;
-  await advanceDemoClock(await getDeps(), actorOf(persona), hours);
+  await advanceDemoClock(deps, actorOf(persona), hours);
   // getDeps() again: it builds a clock with the new offset.
   await runDueJobs(await getDeps());
   refresh();

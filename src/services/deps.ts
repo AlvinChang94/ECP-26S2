@@ -1,7 +1,7 @@
 // What: builds the set of adapters ("deps") that every service function receives as its first argument.
 // Who calls it: pages, server actions and route handlers call getDeps(); tests build their own Deps with fakes.
 // To extend: to swap an adapter (a real Navision API, for example), change what is created here. Services do not change.
-import { type Clock, OffsetClock } from "@/adapters/clock";
+import { type Clock, OffsetClock, SystemClock } from "@/adapters/clock";
 import { type AppConfig, loadConfig } from "@/adapters/config";
 import { createDb, type Db } from "@/adapters/db";
 import { createExtractor } from "@/adapters/extractor";
@@ -87,6 +87,7 @@ function longLived(): LongLived {
 }
 
 export const CLOCK_OFFSET_SETTING = "clockOffsetMs";
+export const SPECTRA_ORIGINALS_SETTING = "spectraOriginals";
 
 /** The demo clock is real time plus an offset stored in the database (set by the seed, moved by the demo buttons). */
 export async function readClockOffsetMs(db: Db): Promise<number> {
@@ -97,6 +98,12 @@ export async function readClockOffsetMs(db: Db): Promise<number> {
 
 export async function getDeps(): Promise<Deps> {
   const base = longLived();
+  if (base.config.dataPack === "spectra-originals") {
+    const state = await base.db.appSetting.findUnique({ where: { key: SPECTRA_ORIGINALS_SETTING } });
+    if (state?.value !== "ready") throw new Error("Load the reviewed original documents before opening the presentation workspace.");
+    const clock = new SystemClock();
+    return { ...base, clock, notifier: createNotifier(base.config, base.db, clock) };
+  }
   const clock = new OffsetClock(await readClockOffsetMs(base.db));
   return { ...base, clock, notifier: createNotifier(base.config, base.db, clock) };
 }

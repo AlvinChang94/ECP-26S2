@@ -164,8 +164,8 @@ function planSteps(state: OrderState, flags: OrderFlag[]): Step[] {
       reason:
         (proofIn
           ? `A proof of payment for ${pi} has arrived, but Finance has not yet confirmed that the money is in the bank.`
-          : `Payment for ${pi} has not arrived${state.daysWaitingForPayment === null ? "" : ` (${count(state.daysWaitingForPayment, "day")} waiting)`}.`) +
-        (state.fulfilment?.state === "complete" ? " Every unit was released before payment." : ""),
+          : `Finance has not confirmed payment for ${pi}${state.daysWaitingForPayment === null ? "" : ` (${count(state.daysWaitingForPayment, "day")} waiting)`}.`) +
+        (state.fulfilment?.state === "complete" ? " Every unit is recorded as released." : ""),
     });
   }
 
@@ -184,7 +184,7 @@ function planSteps(state: OrderState, flags: OrderFlag[]): Step[] {
     steps.push({
       status: "waiting_stock",
       task: { title: `Follow up the incoming shipment ${shipment.shipmentNo} (${shipment.reference})`, assignee: shipment.assigneeName ?? people.purchase, href: `/shipments/${shipment.shipmentNo}` },
-      reason: `Goods on vendor PO ${shipment.reference} have not been received yet.`,
+      reason: `There is no goods receipt recorded for vendor PO ${shipment.reference}.`,
     });
   }
 
@@ -308,7 +308,7 @@ export function customerUpdate(state: OrderState, result: OrderStatusResult, fla
         state.payment === "proof_received"
           ? `We have received your proof of payment for ${pi} and are confirming it with our bank.`
           : state.fulfilment?.state === "complete"
-            ? `Your order has shipped in full. Payment for proforma invoice ${pi} is still outstanding.`
+            ? `Your order was fulfilled in full. We are checking the payment record for proforma invoice ${pi}.`
             : `Proforma invoice ${pi} has been sent. Your order ships once payment is received.`;
       break;
     case "blocked": {

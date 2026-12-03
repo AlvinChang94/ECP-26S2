@@ -1,15 +1,18 @@
 # Where the demo data comes from
 
-The app runs on one of two data packs. This page says, for each kind of data, whether it is **original** (Spectra sent it), **assumed** (Spectra did not send it, so we chose a value, as few as we could), **fabricated** (a document we made from a real one) or **synthetic** (made up from scratch). It names no client and no value, because this repository is public. The exact values, record by record, are in `data/spectra/PROVENANCE.md`, which is private like the data.
+This page records whether data is **original** (Spectra sent it), **assumed** (the demo fills a source gap), **fabricated** (a document made from a real one) or **synthetic** (made up from scratch). The source facts and references are kept with the private data.
 
-## The two packs
+## The data workspaces
 
 | Pack | Where | Used by | Chosen when |
 |---|---|---|---|
 | **Spectra** | `data/Sample data/` (Spectra's documents) and `data/spectra/` (what we built from them). Both git-ignored: never on GitHub. On AWS, a copy in a private bucket that only the app server can read ([AWS_DEPLOY.md](AWS_DEPLOY.md)). | The live demo, `npm run seed`, the private tests | `DATA_PACK=auto` (the default) and `data/spectra/scenario.json` is present, or `DATA_PACK=spectra` |
 | **Synthetic** | `data/navision`, `data/inbox`, `data/seed`, `data/golden`, `data/replay` (in the repository) | GitHub CI, the end-to-end tests, the KPI replay, any computer without the Spectra pack | Otherwise, or `DATA_PACK=synthetic` / `npm run seed:synthetic` |
+| **Spectra originals** | `data/spectra-originals/` (private) | Stories 5 and 6 presentation | `DATA_PACK=spectra-originals`, after `npm run presentation:import` |
 
 The top bar of every page says which pack is on screen.
+
+The originals import verifies the reviewed PDF hashes, uses the same intake and delivery services as the app, and loads a separate database. The private `originals.json` links documents by references checked on the originals and records any fields read from a scanned page. It contains no generated transaction history. Warehouse receipts, confirmed payments and promised dates stay unknown where supporting records are unavailable. The staff selector uses presentation roles. [Presentation setup](AWS_DEPLOY.md#private-presentation-with-original-documents)
 
 ## The Spectra pack, by kind of data
 

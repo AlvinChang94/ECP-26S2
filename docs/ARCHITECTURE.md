@@ -60,5 +60,5 @@ flowchart LR
 - **One app server.** If it is rebuilt, the demo data lives on in RDS and S3, but the `data/navision` files (the Navision stand-in) and the export folder are on its disk. A real Navision connection replaces those ([NAVISION_ADAPTER.md](NAVISION_ADAPTER.md)).
 - **HTTP, not HTTPS**, and no real login. Acceptable for a demo limited to one IP address; not for real users.
 - **SES sandbox:** every email goes to `DemoInbox`. Leaving the sandbox needs a request to AWS and real recipient addresses.
-- **Only stories 3 and 4 use the AWS services directly** (all stories run on the AWS server and database). Textract and Bedrock for reading documents, Cognito for sign-in, and SNS for a team channel are next ([AWS_MAPPING.md](AWS_MAPPING.md)).
+- Stories 5 and 6 use RDS for order and shipment records, S3 for shipping PDFs, EventBridge Scheduler for deadline checks, and SES for email alerts. Textract and Bedrock for reading documents, Cognito for sign-in, and SNS for a team channel are planned. [AWS service mapping](AWS_MAPPING.md)
 - **Deployed and used.** The stack runs in the team's account (ap-southeast-1). The app was also tested against MySQL 8.4 with TLS required (Docker), and with S3 and SES through fake clients.

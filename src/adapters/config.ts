@@ -7,9 +7,8 @@ import { z } from "zod";
 
 const EnvSchema = z.object({
   DATABASE_URL: z.string().default("file:./storage/orderflow.db"),
-  // Which demo data: "spectra" (Spectra's real documents, private, in data/spectra), "synthetic" (made-up data, in the repo)
-  // or "auto" (Spectra's when its pack is on this computer). NAVISION_DIR and INBOX_DIR, when set, win over this.
-  DATA_PACK: z.enum(["auto", "spectra", "synthetic"]).default("auto"),
+  // The originals workspace is selected explicitly and has its own database and file directory.
+  DATA_PACK: z.enum(["auto", "spectra", "spectra-originals", "synthetic"]).default("auto"),
   NAVISION_DIR: z.string().optional(),
   INBOX_DIR: z.string().optional(),
   STORAGE_DIR: z.string().default("storage"),
@@ -34,8 +33,8 @@ const EnvSchema = z.object({
 });
 
 export type AppConfig = {
-  /** The demo data in use. "spectra" = Spectra's real sample documents (data/spectra, never committed). */
-  dataPack: "spectra" | "synthetic";
+  /** The data workspace in use. Spectra files are kept outside version control. */
+  dataPack: "spectra" | "spectra-originals" | "synthetic";
   /** Where PDFs are kept: a local folder (storageDir) or an Amazon S3 bucket. */
   storage: { backend: "local" } | { backend: "s3"; bucket: string; region: string };
   /** How messages leave: only the Outbox table, or the Outbox table plus email through Amazon SES. */
@@ -86,11 +85,11 @@ export function spectraPackPresent(rootDir: string): boolean {
 
 export function loadConfig(env: Record<string, string | undefined> = process.env, rootDir: string = process.cwd()): AppConfig {
   const parsed = EnvSchema.parse({
-    DATABASE_URL: env.DATABASE_URL || undefined,
+    DATABASE_URL: env.DATABASE_URL || (env.DATA_PACK === "spectra-originals" ? "file:./storage/spectra-originals/orderflow.db" : undefined),
     DATA_PACK: env.DATA_PACK || undefined,
     NAVISION_DIR: env.NAVISION_DIR || undefined,
     INBOX_DIR: env.INBOX_DIR || undefined,
-    STORAGE_DIR: env.STORAGE_DIR || undefined,
+    STORAGE_DIR: env.STORAGE_DIR || (env.DATA_PACK === "spectra-originals" ? "storage/spectra-originals" : undefined),
     APP_BASE_URL: env.APP_BASE_URL || undefined,
     APPROVAL_LINK_SECRET: env.APPROVAL_LINK_SECRET || undefined,
     EXTRACTOR: env.EXTRACTOR || undefined,
@@ -116,7 +115,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error('DATABASE_URL must start with "file:" (SQLite on this computer) or "mysql://" (Amazon RDS). A value set in your terminal wins over .env.');
   }
   const dataPack = parsed.DATA_PACK === "auto" ? (spectraPackPresent(rootDir) ? "spectra" : "synthetic") : parsed.DATA_PACK;
-  const dataFolder = dataPack === "spectra" ? "data/spectra" : "data";
+  const dataFolder = dataPack === "synthetic" ? "data" : `data/${dataPack}`;
   return {
     dataPack,
     databaseUrl,

@@ -35,7 +35,7 @@ Open <http://localhost:3000> and pick a persona. On a fresh clone (no private Sp
 
 ## Run it on AWS
 
-`infra/orderflow.yaml` creates the whole environment: a VPC, an EC2 server running the app, RDS for MySQL, an S3 bucket for the PDFs, SES for email (story 3's approval links and reminders, story 4's payment and warehouse messages) and an EventBridge Scheduler schedule for the due jobs. AWS keys never go in this project: sign in with `aws configure` or `aws configure sso`. Step by step, with costs and clean-up: [docs/AWS_DEPLOY.md](docs/AWS_DEPLOY.md). The design and the Well-Architected pillars: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+`infra/orderflow.yaml` creates a VPC, an EC2 server, RDS for MySQL, S3 for PDFs, SES for email and EventBridge Scheduler for due jobs. Orders and shipments share the same stack as approvals and payments. [AWS deployment guide](docs/AWS_DEPLOY.md) · [Stories 5 and 6 AWS demo](docs/AWS_DEPLOY.md#demo-stories-5-and-6-on-the-team-stack) · [Architecture](docs/ARCHITECTURE.md)
 
 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) checks every push and pull request, and deploys `main` to AWS once switched on.
 

@@ -2,7 +2,7 @@
 
 The app runs on a laptop with no AWS account, and the same code runs on AWS. Every place where the deck names an AWS service is an **adapter** behind an interface in `src/adapters`; `getDeps()` in `src/services/deps.ts` picks the local or the AWS version from the settings. Services, domain rules and pages do not change.
 
-**Built (stories 3 and 4):** Amazon S3, Amazon SES, Amazon RDS for MySQL and Amazon EventBridge Scheduler, created by CloudFormation ([infra/orderflow.yaml](../infra/orderflow.yaml)). How to deploy: [AWS_DEPLOY.md](AWS_DEPLOY.md). Why it is shaped this way: [ARCHITECTURE.md](ARCHITECTURE.md). The other rows are still the plan.
+**Built in the shared stack:** Amazon S3 stores shipping PDFs. Amazon RDS for MySQL stores shipment links and resolutions, order records, audit history and the Outbox. EventBridge Scheduler runs the shipping-document and order ship-date checks, and Amazon SES delivers their alerts. The dashboard derives order status from those persisted records. The same CloudFormation stack also supports the approval and payment stories. [CloudFormation template](../infra/orderflow.yaml) · [AWS demo steps](AWS_DEPLOY.md#demo-stories-5-and-6-on-the-team-stack) · [Architecture](ARCHITECTURE.md)
 
 | Deck service | Status | Interface in the code | Local implementation | AWS implementation |
 |---|---|---|---|---|

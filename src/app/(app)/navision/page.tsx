@@ -151,8 +151,8 @@ export default async function NavisionPage() {
                   <td className="right">
                     {order.currency} {displayMoney(order.totalAmount)}
                   </td>
-                  <td>{formatDate(order.paymentDueDate)}</td>
-                  <td>{order.paid ? "Yes" : "No"}</td>
+                  <td>{order.paymentDueDate ? formatDate(order.paymentDueDate) : "Unknown"}</td>
+                  <td>{order.paid === null ? "Unknown" : order.paid ? "Yes" : "No"}</td>
                 </tr>
               ))}
             </tbody>

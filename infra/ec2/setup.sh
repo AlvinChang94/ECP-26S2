@@ -69,16 +69,12 @@ JOBS_SECRET="$jobs_secret"
 ENV
 chown orderflow:orderflow "$APP_DIR/.env" && chmod 600 "$APP_DIR/.env"
 
-# 7. Install, create the tables, load the demo data (first boot only), build.
+# 7. Install, migrate, initialize a fresh database and build. RDS keeps its data when EC2 is replaced.
 as_app() { sudo -u orderflow -H env NODE_EXTRA_CA_CERTS="$RDS_CA" PATH="/opt/node/bin:/usr/bin:/bin" bash -c "cd $APP_DIR && $1"; }
 as_app "npm ci"
-if [ ! -f /etc/orderflow/seeded ]; then
-  # Spectra's private data pack, if one was uploaded to the stack's data-pack bucket; otherwise the demo is synthetic.
-  bash "$APP_DIR/infra/ec2/load-data-pack.sh"
-  # Empties the tables and loads the demo scenario. Only on first boot, so later deploys never wipe the data.
-  as_app "npm run seed -- --reset-mysql"
-  touch /etc/orderflow/seeded
-fi
+bash "$APP_DIR/infra/ec2/load-data-pack.sh"
+# Keep historical messages in the Outbox. Live actions and scheduled jobs use SES after the app starts.
+as_app "NOTIFIER=outbox npm run seed -- --initialize"
 as_app "npm run build"
 
 # 8. The app as a service: starts on boot, restarts if it stops.

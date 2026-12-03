@@ -4,7 +4,7 @@ A web app for SCCCI x NYP AI Innovation Challenge 26S2, problem statement PS11 (
 
 **AI reads, rules decide, people approve.** AI only classifies documents and reads fields from them. Matching, validation, routing, statuses and reminders are plain TypeScript rules. Nothing is exported to Navision without a person approving a preview.
 
-All data is synthetic. On a laptop no AWS account, API key or real Navision is needed.
+The default demo uses synthetic data. On a laptop no AWS account, API key or real Navision is needed.
 
 ## Run it
 
@@ -16,13 +16,13 @@ npm run seed       # loads the demo: Spectra's documents if the private pack is 
 npm run dev        # starts the app
 ```
 
-Open http://localhost:3000 and pick a persona. On a fresh clone (no private Spectra pack) the demo is synthetic and the simulated time starts at Monday 16 November 2026, 09:00 (Singapore time). Which data is which: [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+Open <http://localhost:3000> and pick a persona. On a fresh clone (no private Spectra pack) the demo is synthetic and the simulated time starts at Monday 16 November 2026, 09:00 (Singapore time). Which data is which: [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
 
 ## Commands
 
 | Command | What it does |
-|---|---|
-| `npm run dev` | Starts the app at http://localhost:3000 |
+| --- | --- |
+| `npm run dev` | Starts the app at <http://localhost:3000> |
 | `npm run seed` / `npm run reset-demo` | Resets the app to the demo starting state, on Spectra's documents when `data/spectra` is present (private), otherwise on the synthetic data |
 | `npm run seed:synthetic` | Regenerates the synthetic sample data and loads the synthetic demo (what GitHub and the end-to-end tests use) |
 | `npm run seed:spectra` | Loads the demo on Spectra's documents (needs the private `data/Sample data` and `data/spectra` folders) |
@@ -42,7 +42,7 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) checks eve
 ## Where to read next
 
 | Document | For |
-|---|---|
+| --- | --- |
 | [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) | New to Next.js? Start here: tour of the code, how one request travels, recipes for common changes |
 | [docs/FEATURE_MAP.md](docs/FEATURE_MAP.md) | Each acceptance criterion: screen, route, rule, test, how to demo it |
 | [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) | The final demo, step by step (ORD-1042) |
@@ -61,7 +61,7 @@ GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) checks eve
 Six user stories from the team's deck, each working end to end against a file-based stand-in for Navision:
 
 | Story | Screen | In one line |
-|---|---|---|
+| --- | --- | --- |
 | 1 Capture and check a PO | Inbox and upload, PO review | A PDF from the (simulated) email or WhatsApp inbox is classified and read; every value is shown on the PDF and checked against Navision. |
 | 2 Review and remember | PO review, preview, alias memory | Fix or accept each finding (with a reason), undo any change, remember part-number corrections, approve a preview of exactly what is written to Navision, download the PI. |
 | 3 SPR from a part number | SPRs, approval link | Vendor and price come from Navision; Janet approves from a signed link without logging in; reminders at 24 and 48 hours, her stand-in at 72. |

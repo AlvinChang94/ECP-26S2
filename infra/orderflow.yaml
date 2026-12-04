@@ -362,6 +362,14 @@ Resources:
                 Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt DocumentBucket.Arn
+              - Sid: ReadDocumentsWithTextract
+                Effect: Allow
+                Action:
+                  - textract:StartDocumentTextDetection
+                  - textract:GetDocumentTextDetection
+                  - textract:StartExpenseAnalysis
+                  - textract:GetExpenseAnalysis
+                Resource: "*"
               - Sid: DataPackReadOnly
                 # Spectra's data pack: the server may download it, never change or delete it.
                 Effect: Allow

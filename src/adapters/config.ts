@@ -14,7 +14,7 @@ const EnvSchema = z.object({
   STORAGE_DIR: z.string().default("storage"),
   APP_BASE_URL: z.string().default("http://localhost:3000"),
   APPROVAL_LINK_SECRET: z.string().min(8).default("local-demo-secret-change-me"),
-  EXTRACTOR: z.enum(["default", "llm"]).default("default"),
+  EXTRACTOR: z.enum(["default", "llm", "textract"]).default("default"),
   ANTHROPIC_API_KEY: z.string().optional(),
   LLM_MODEL: z.string().default("claude-opus-5-5"),
   SHOW_MARGIN: z.enum(["true", "false"]).default("false"),
@@ -50,7 +50,7 @@ export type AppConfig = {
   storageDir: string;
   appBaseUrl: string;
   approvalLinkSecret: string;
-  extractor: "default" | "llm";
+  extractor: "default" | "llm" | "textract";
   anthropicApiKey: string | null;
   llmModel: string;
   showMargin: boolean;
@@ -110,6 +110,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   // Settings that only make sense together. A clear message here beats a confusing AWS error later.
   if (parsed.STORAGE_BACKEND === "s3" && !parsed.S3_BUCKET) throw new Error("STORAGE_BACKEND=s3 needs S3_BUCKET (the bucket name from the CloudFormation outputs).");
   if (parsed.NOTIFIER === "ses" && !parsed.SES_FROM_ADDRESS) throw new Error("NOTIFIER=ses needs SES_FROM_ADDRESS (an email address verified in Amazon SES).");
+  if (parsed.EXTRACTOR === "textract" && parsed.STORAGE_BACKEND !== "s3") {
+    throw new Error("EXTRACTOR=textract needs STORAGE_BACKEND=s3 and S3_BUCKET because Textract's asynchronous PDF jobs read PDFs from S3.");
+  }
   const databaseUrl = resolveDatabaseUrl(rootDir, parsed.DATABASE_URL);
   if (!databaseUrl.startsWith("file:") && !databaseUrl.startsWith("mysql://")) {
     throw new Error('DATABASE_URL must start with "file:" (SQLite on this computer) or "mysql://" (Amazon RDS). A value set in your terminal wins over .env.');

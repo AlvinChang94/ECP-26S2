@@ -7,6 +7,7 @@ import { GetObjectCommand, HeadObjectCommand, NotFound, PutObjectCommand } from 
 import { SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadConfig } from "@/adapters/config";
+import { createExtractor } from "@/adapters/extractor";
 import { S3FileStore, type S3Sender } from "@/adapters/s3FileStore";
 import { SesNotifier, type SesSender } from "@/adapters/sesNotifier";
 import { jobsSecretMatches } from "@/app/_lib/jobsAuth";
@@ -48,9 +49,17 @@ describe("AWS settings", () => {
     expect(config.jobsSecret).toBe("a-long-enough-shared-secret");
   });
 
+  it("enables Textract only with S3-backed PDF storage", () => {
+    const config = load({ EXTRACTOR: "textract", STORAGE_BACKEND: "s3", S3_BUCKET: "orderflow-docs" });
+    expect(config.extractor).toBe("textract");
+    expect(config.storage).toEqual({ backend: "s3", bucket: "orderflow-docs", region: "ap-southeast-1" });
+    expect(createExtractor(config).name).toContain("Amazon Textract");
+  });
+
   it.each([
     ["S3 without a bucket", { STORAGE_BACKEND: "s3" }, /S3_BUCKET/],
     ["SES without a sender", { NOTIFIER: "ses" }, /SES_FROM_ADDRESS/],
+    ["Textract without S3-backed storage", { EXTRACTOR: "textract" }, /STORAGE_BACKEND=s3/],
     ["a database URL that is neither SQLite nor MySQL", { DATABASE_URL: "postgres://x@y/z" }, /file:.*mysql:\/\//],
     ["a jobs secret that is too short", { JOBS_SECRET: "short" }, /JOBS_SECRET/],
   ])("refuses %s with a clear message", (_name, env, message) => {

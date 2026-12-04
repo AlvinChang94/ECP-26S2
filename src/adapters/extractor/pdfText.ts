@@ -1,6 +1,6 @@
 // What: reads the text of a PDF with pdf.js, keeping where each piece of text sits on its page.
 // Who calls it: the default extractor (classifier and layout parser) and the optional LLM extractor.
-// To extend: scanned PDFs have no text layer and come back empty; in AWS, Amazon Textract replaces this file (docs/AWS_MAPPING.md).
+// To extend: scanned PDFs need OCR; the optional Textract adapter produces the same positioned-text shape in AWS.
 import type { BoundingBox } from "@/domain/documents";
 
 /** One run of text as pdf.js reports it. The box uses page fractions from the top-left corner. */

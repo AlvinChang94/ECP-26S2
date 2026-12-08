@@ -4,13 +4,13 @@
 "use server";
 
 import { formText, runAction } from "@/app/_lib/forms";
-import { actorOf, requirePersona } from "@/app/_lib/session";
+import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { removeAlias } from "@/services/poEdit";
 
 export async function removeAliasAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("aliases");
   await runAction("/aliases", async () => {
     if (persona.role !== "sales") throw new UserError("Only a sales team member can remove an alias.");
     await removeAlias(await getDeps(), actorOf(persona), formText(formData, "fromPartNo"));

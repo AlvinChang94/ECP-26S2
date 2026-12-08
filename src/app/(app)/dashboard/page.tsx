@@ -3,7 +3,7 @@
 // To extend: nothing is entered on this page. Everything shown is derived by deriveOrderStatus() in src/domain/order/status.ts.
 import Link from "next/link";
 import { oneParam } from "@/app/_lib/highlights";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { OrderStatusBadge, ShipRiskBadge } from "@/components/OrderBadges";
 import { PageHeader } from "@/components/PageHeader";
 import { ORDER_STATUS_LABELS, type OrderStatus } from "@/domain/order/status";
@@ -20,7 +20,7 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
 
 export default async function DashboardPage(props: PageProps<"/dashboard">) {
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("orders");
   const deps = await getDeps();
   const search = oneParam(searchParams.search) ?? "";
   const status = oneParam(searchParams.status) ?? "all";

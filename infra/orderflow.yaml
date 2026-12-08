@@ -375,6 +375,12 @@ Resources:
                 Effect: Allow
                 Action: [ses:SendEmail]
                 Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+              - Sid: EmailSettingsPage
+                # The IT administrator's Email settings page: see whether an address is verified, and ask SES to send the
+                # verification email for a new one. Not delete or change identities.
+                Effect: Allow
+                Action: [ses:GetEmailIdentity, ses:CreateEmailIdentity]
+                Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
               - Sid: ReadOwnSecrets
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue

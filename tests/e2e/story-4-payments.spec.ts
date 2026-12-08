@@ -18,7 +18,8 @@ test.describe("Story 4: payment tracking and Confirm paid", () => {
     await expect(successNotice(page)).toContainText("The warehouse has been notified");
     await expect(page.getByTestId("payment-status")).toContainText("Paid");
 
-    // The warehouse message was written by the confirmation.
+    // The warehouse message was written by the confirmation. It is the warehouse's mail, so the IT administrator shows it.
+    await signInAs(page, "alex");
     await page.goto("/outbox?type=warehouse_payment_confirmed");
     await expect(page.getByText("ORD-1034: payment confirmed, ready to pack")).toBeVisible();
   });
@@ -31,10 +32,10 @@ test.describe("Story 4: payment tracking and Confirm paid", () => {
     await expect(errorNotice(page)).toContainText("does not match the proforma invoice exactly");
     await expect(page.getByTestId("payment-status")).not.toContainText("Paid");
 
-    // A sales team member can look, but the button is not available to them.
+    // Least privilege: payments are Finance's. A sales team member cannot even open the page; the order dashboard shows him the status.
     await signInAs(page, "sam");
     await page.goto("/payments/ORD-1035");
-    await expect(page.getByTestId("confirm-paid")).toBeDisabled();
-    await expect(page.getByText("Only Finance can confirm a payment")).toBeVisible();
+    await expect(page).toHaveURL(/\/inbox/);
+    await expect(errorNotice(page)).toContainText("Payments is not part of the Sales team member role");
   });
 });

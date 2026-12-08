@@ -73,7 +73,8 @@ export type NavGoodsReceipt = {
   lines: { itemNo: string; receivedQty: number }[];
 };
 
-export type StaffRole = "sales" | "product_manager" | "approver" | "finance" | "purchase";
+/** The five roles from the deck, plus "admin": the IT administrator persona the team added (DECISIONS 57), who manages system settings only. */
+export type StaffRole = "sales" | "product_manager" | "approver" | "finance" | "purchase" | "admin";
 
 export type StaffMember = {
   id: string;

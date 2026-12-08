@@ -5,7 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam } from "@/app/_lib/highlights";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { getDeps } from "@/services/deps";
@@ -16,7 +16,7 @@ import { approveCancellationAction, approveExportAction } from "../actions";
 export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/preview">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const deps = await getDeps();
 
   let preview: ExportPreview;

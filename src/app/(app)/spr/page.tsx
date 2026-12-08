@@ -3,7 +3,7 @@
 // To extend: the suggestion rule is suggestSprs() in src/domain/spr/suggestions.ts.
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { SprStatusBadge } from "@/components/spr/SprFacts";
@@ -14,7 +14,7 @@ import { listSprs, listSuggestedSprs } from "@/services/spr";
 
 export default async function SprListPage(props: PageProps<"/spr">) {
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("spr");
   const deps = await getDeps();
   const suggestions = await listSuggestedSprs(deps);
   const sprs = await listSprs(deps);

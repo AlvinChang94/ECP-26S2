@@ -7,7 +7,15 @@ import { recordAudit } from "./audit";
 import type { Deps } from "./deps";
 import { requireThat } from "./errors";
 
-export type OutboxFilter = { type?: string; orderNo?: string; entityType?: string; entityId?: string; limit?: number };
+export type OutboxFilter = {
+  type?: string;
+  orderNo?: string;
+  entityType?: string;
+  entityId?: string;
+  limit?: number;
+  /** Least privilege: only the messages addressed to this person (by name or email address). Leave out to list everything. */
+  recipient?: { name: string; email: string };
+};
 
 export async function listOutbox(deps: Pick<Deps, "db">, filter: OutboxFilter = {}) {
   return deps.db.outboxMessage.findMany({
@@ -16,6 +24,7 @@ export async function listOutbox(deps: Pick<Deps, "db">, filter: OutboxFilter = 
       ...(filter.orderNo ? { orderNo: filter.orderNo } : {}),
       ...(filter.entityType ? { entityType: filter.entityType } : {}),
       ...(filter.entityId ? { entityId: filter.entityId } : {}),
+      ...(filter.recipient ? { OR: [{ toName: filter.recipient.name }, { toAddress: filter.recipient.email }] } : {}),
     },
     orderBy: { id: "desc" },
     take: filter.limit ?? 200,

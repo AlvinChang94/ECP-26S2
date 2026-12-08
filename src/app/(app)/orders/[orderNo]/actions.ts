@@ -4,7 +4,7 @@
 "use server";
 
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
-import { actorOf, requirePersona } from "@/app/_lib/session";
+import { actorOf, requireArea } from "@/app/_lib/session";
 import { lineKey, parseLineKey } from "@/domain/fields";
 import { getDeps } from "@/services/deps";
 import { recordDelivery } from "@/services/fulfilment";
@@ -27,7 +27,7 @@ function reviewPath(orderNo: string): string {
 
 /** Saves every input named "field:<key>" of the submitted form. Only values that really changed are recorded. */
 export async function saveFieldsAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     const remember = formData.get("rememberAlias") === "on";
@@ -43,7 +43,7 @@ export async function saveFieldsAction(formData: FormData): Promise<void> {
 }
 
 export async function undoFieldAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await undoField(await getDeps(), actorOf(persona), { orderNo, field: formText(formData, "field") });
@@ -52,7 +52,7 @@ export async function undoFieldAction(formData: FormData): Promise<void> {
 }
 
 export async function acceptSuggestionAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await acceptSuggestion(await getDeps(), actorOf(persona), {
@@ -64,7 +64,7 @@ export async function acceptSuggestionAction(formData: FormData): Promise<void> 
 }
 
 export async function overrideFlagAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await overrideFlag(await getDeps(), actorOf(persona), { orderNo, fingerprint: formText(formData, "fingerprint"), reason: formText(formData, "reason") });
@@ -73,7 +73,7 @@ export async function overrideFlagAction(formData: FormData): Promise<void> {
 }
 
 export async function withdrawOverrideAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await withdrawOverride(await getDeps(), actorOf(persona), { orderNo, fingerprint: formText(formData, "fingerprint") });
@@ -81,7 +81,7 @@ export async function withdrawOverrideAction(formData: FormData): Promise<void> 
 }
 
 export async function setFieldAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await editField(await getDeps(), actorOf(persona), {
@@ -94,7 +94,7 @@ export async function setFieldAction(formData: FormData): Promise<void> {
 }
 
 export async function addLineAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await addLine(await getDeps(), actorOf(persona), orderNo, formText(formData, "partNo"));
@@ -104,7 +104,7 @@ export async function addLineAction(formData: FormData): Promise<void> {
 
 /** Removing a line is an edit of its "removed" marker, so it has a history and can be undone like any other change. */
 export async function removeLineAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     const index = formNumber(formData, "lineIndex") ?? -1;
@@ -113,7 +113,7 @@ export async function removeLineAction(formData: FormData): Promise<void> {
 }
 
 export async function proposeCustomerCardAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await proposeCustomerCard(await getDeps(), actorOf(persona), {
@@ -127,7 +127,7 @@ export async function proposeCustomerCardAction(formData: FormData): Promise<voi
 }
 
 export async function withdrawCustomerCardAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(reviewPath(orderNo), async () => {
     await withdrawCustomerCard(await getDeps(), actorOf(persona), orderNo);
@@ -136,7 +136,7 @@ export async function withdrawCustomerCardAction(formData: FormData): Promise<vo
 
 /** The person approves exactly the preview they were shown (identified by its hash). */
 export async function approveExportAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(`/orders/${orderNo}/preview`, async () => {
     const result = await approveAndExport(await getDeps(), actorOf(persona), { orderNo, previewHash: formText(formData, "previewHash") });
@@ -145,7 +145,7 @@ export async function approveExportAction(formData: FormData): Promise<void> {
 }
 
 export async function approveCancellationAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const orderNo = formText(formData, "orderNo");
   await runAction(`/orders/${orderNo}/preview?mode=cancel`, async () => {
     const result = await approveCancellation(await getDeps(), actorOf(persona), {
@@ -161,7 +161,7 @@ export async function approveCancellationAction(formData: FormData): Promise<voi
 }
 
 export async function recordDeliveryAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("orders");
   const orderNo = formText(formData, "orderNo");
   await runAction(`/orders/${orderNo}`, async () => {
     await recordDelivery(await getDeps(), actorOf(persona), {

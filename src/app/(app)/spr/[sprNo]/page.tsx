@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -29,7 +29,7 @@ const JOB_STATUS: Record<string, { label: string; badge: string }> = {
 export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
   const { sprNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("spr");
   const deps = await getDeps();
 
   let spr;
@@ -153,7 +153,12 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                 </summary>
                 <div className="card" style={{ marginTop: 8 }}>
                   <strong>{message.subject}</strong>
-                  <MessageBody text={message.body} />
+                  {/* Least privilege: an approval request carries the approver's signed link, so only the recipient reads the text. */}
+                  {message.toName === persona.name || message.toAddress === persona.email ? (
+                    <MessageBody text={message.body} />
+                  ) : (
+                    <p className="muted">Only {message.toName} can read this message (it may hold a signed approval link).</p>
+                  )}
                 </div>
               </details>
             ))}

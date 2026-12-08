@@ -4,14 +4,14 @@
 "use server";
 
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
-import { actorOf, requirePersona } from "@/app/_lib/session";
+import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { sendDraft } from "@/services/outbox";
 import { confirmPaid, draftPaymentReminder, editProofFields, linkProofToOrder, rewordReminderDraft } from "@/services/payments";
 
 export async function confirmPaidAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   const orderNo = formText(formData, "orderNo");
   await runAction(`/payments/${orderNo}`, async () => {
     await confirmPaid(await getDeps(), actorOf(persona), { orderNo, reason: formText(formData, "reason") });
@@ -20,7 +20,7 @@ export async function confirmPaidAction(formData: FormData): Promise<void> {
 }
 
 export async function linkProofAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   await runAction("/payments", async () => {
     const orderNo = formText(formData, "orderNo");
     if (!orderNo) throw new UserError("Choose the order this proof pays.");
@@ -31,7 +31,7 @@ export async function linkProofAction(formData: FormData): Promise<void> {
 
 /** Saves every input named "field:<key>" for one proof. */
 export async function editProofAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   const orderNo = formText(formData, "orderNo");
   await runAction(orderNo ? `/payments/${orderNo}` : "/payments", async () => {
     const changes: { field: string; value: string | null }[] = [];
@@ -44,7 +44,7 @@ export async function editProofAction(formData: FormData): Promise<void> {
 }
 
 export async function draftReminderAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   const orderNo = formText(formData, "orderNo");
   await runAction(`/payments/${orderNo}`, async () => {
     await draftPaymentReminder(await getDeps(), actorOf(persona), orderNo);
@@ -53,7 +53,7 @@ export async function draftReminderAction(formData: FormData): Promise<void> {
 }
 
 export async function rewordReminderAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   const orderNo = formText(formData, "orderNo");
   await runAction(`/payments/${orderNo}`, async () => {
     await rewordReminderDraft(await getDeps(), actorOf(persona), formNumber(formData, "messageId") ?? -1);
@@ -62,7 +62,7 @@ export async function rewordReminderAction(formData: FormData): Promise<void> {
 }
 
 export async function sendReminderAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   const orderNo = formText(formData, "orderNo");
   await runAction(`/payments/${orderNo}`, async () => {
     if (persona.role !== "finance") throw new UserError("Only Finance can send a payment reminder.");

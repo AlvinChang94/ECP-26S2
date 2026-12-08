@@ -3,7 +3,7 @@
 // To extend: keep helpers to things a person does on screen; assertions belong in the tests themselves.
 import type { Locator, Page } from "@playwright/test";
 
-export type PersonaId = "sam" | "priya" | "janet" | "farah" | "peter";
+export type PersonaId = "sam" | "priya" | "janet" | "farah" | "peter" | "alex";
 
 /** Opens the persona picker and signs in as one of the mock staff members. */
 export async function signInAs(page: Page, persona: PersonaId): Promise<void> {

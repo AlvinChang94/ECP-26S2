@@ -3,7 +3,7 @@
 // To extend: the list is built by listShipments() in src/services/shipments.ts; the rules are in src/domain/shipment/assess.ts.
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { FlagCard } from "@/components/FlagCard";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -23,7 +23,7 @@ function checklistSummary(view: ShipmentView): string {
 
 export default async function ShipmentsPage(props: PageProps<"/shipments">) {
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   const deps = await getDeps();
   const now = deps.clock.now();
   const shipments = await listShipments(deps, now);

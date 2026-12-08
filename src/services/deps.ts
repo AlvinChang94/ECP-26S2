@@ -1,6 +1,7 @@
 // What: builds the set of adapters ("deps") that every service function receives as its first argument.
 // Who calls it: pages, server actions and route handlers call getDeps(); tests build their own Deps with fakes.
 // To extend: to swap an adapter (a real Navision API, for example), change what is created here. Services do not change.
+import { type EmailIdentities, NoEmailIdentities, SesEmailIdentities } from "@/adapters/emailIdentities";
 import { type Clock, OffsetClock, SystemClock } from "@/adapters/clock";
 import { type AppConfig, loadConfig } from "@/adapters/config";
 import { createDb, type Db } from "@/adapters/db";
@@ -28,6 +29,8 @@ export type Deps = {
   /** Only set when EXTRACTOR=llm. Used to reword a reminder draft; never to decide anything. */
   llm: LlmReader | null;
   config: AppConfig;
+  /** Checks and requests SES verification of email addresses (Email settings page). Does nothing on a laptop. */
+  emailIdentities: EmailIdentities;
 };
 
 /**
@@ -46,6 +49,7 @@ export function buildDeps(config: AppConfig, clock: Clock, overrides: Partial<De
     inbox: new FolderInboxSource(config.inboxDir),
     llm: config.extractor === "llm" ? createAnthropicReader(config) : null,
     notifier: createNotifier(config, db, clock),
+    emailIdentities: createEmailIdentities(config),
     ...overrides,
   };
 }
@@ -62,6 +66,11 @@ function createNotifier(config: AppConfig, db: Db, clock: Clock): Notifier {
     return new SesNotifier(db, clock, { region, fromAddress, testRecipient });
   }
   return new OutboxNotifier(db, clock);
+}
+
+/** Amazon SES when emails really go out (NOTIFIER=ses); otherwise nothing to verify. */
+function createEmailIdentities(config: AppConfig): EmailIdentities {
+  return config.notifier.kind === "ses" ? new SesEmailIdentities(config.notifier.region) : new NoEmailIdentities();
 }
 
 type LongLived = Omit<Deps, "clock" | "notifier">;
@@ -81,6 +90,7 @@ function longLived(): LongLived {
       files: createFileStore(config),
       inbox: new FolderInboxSource(config.inboxDir),
       llm: config.extractor === "llm" ? createAnthropicReader(config) : null,
+      emailIdentities: createEmailIdentities(config),
     };
   }
   return globalStore.orderflowLongLived;

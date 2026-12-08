@@ -1,6 +1,7 @@
 // What: sends each Outbox message as a real email through Amazon SES, after writing it to the Outbox table as usual.
 // Who calls it: buildDeps()/getDeps() in src/services/deps.ts when NOTIFIER=ses (stories 3 and 4: approval links, reminders, warehouse notices).
 // To extend: the sender address must be verified in SES (infra/orderflow.yaml creates the identity). Set SES_TEST_RECIPIENT while SES is in its sandbox.
+//   The IT administrator can change both addresses on the Email settings page (EMAIL_SETTING_KEYS); those win over the stack's.
 import { SendEmailCommand, SESv2Client } from "@aws-sdk/client-sesv2";
 import type { Clock } from "./clock";
 import type { Db } from "./db";
@@ -21,6 +22,12 @@ export type SesSettings = {
 };
 
 const PLAIN_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Addresses the IT administrator changed on the Email settings page. They win over SES_FROM_ADDRESS and SES_TEST_RECIPIENT
+ * (the stack's SenderEmail and DemoInbox), so a change needs no redeploy. Kept in the AppSetting table; a demo reset keeps them.
+ */
+export const EMAIL_SETTING_KEYS = { sender: "email.sender", recipient: "email.recipient" } as const;
 
 export class SesNotifier extends OutboxNotifier {
   private readonly client: SesSender;
@@ -44,8 +51,9 @@ export class SesNotifier extends OutboxNotifier {
     const message = await this.db.outboxMessage.findUnique({ where: { id: messageId } });
     if (!message || message.status !== "sent" || message.deliveredAt) return;
 
-    const testing = this.settings.testRecipient !== null;
-    const to = this.settings.testRecipient ?? message.toAddress;
+    const { fromAddress, testRecipient } = await this.currentAddresses();
+    const testing = testRecipient !== null;
+    const to = testRecipient ?? message.toAddress;
     if (!PLAIN_EMAIL.test(to)) {
       await this.record(messageId, null, `Not sent: "${message.toAddress}" is not an email address.`);
       return;
@@ -56,7 +64,7 @@ export class SesNotifier extends OutboxNotifier {
     try {
       await this.client.send(
         new SendEmailCommand({
-          FromEmailAddress: this.settings.fromAddress,
+          FromEmailAddress: fromAddress,
           Destination: { ToAddresses: [to] },
           Content: { Simple: { Subject: { Data: subject, Charset: "UTF-8" }, Body: { Text: { Data: body, Charset: "UTF-8" } } } },
         }),
@@ -67,6 +75,16 @@ export class SesNotifier extends OutboxNotifier {
       console.error(`SES could not send Outbox message ${messageId}: ${reason}`);
       await this.record(messageId, null, `SES could not send it: ${reason}`);
     }
+  }
+
+  /** The stack's addresses, unless the IT administrator changed them in the app. Read for every email, so a change applies at once. */
+  private async currentAddresses(): Promise<{ fromAddress: string; testRecipient: string | null }> {
+    const rows = await this.db.appSetting.findMany({ where: { key: { in: [EMAIL_SETTING_KEYS.sender, EMAIL_SETTING_KEYS.recipient] } } });
+    const value = (key: string): string | undefined => rows.find((row) => row.key === key)?.value;
+    return {
+      fromAddress: value(EMAIL_SETTING_KEYS.sender) ?? this.settings.fromAddress,
+      testRecipient: value(EMAIL_SETTING_KEYS.recipient) ?? this.settings.testRecipient,
+    };
   }
 
   private async record(messageId: number, deliveredAt: Date | null, deliveryError: string | null): Promise<void> {

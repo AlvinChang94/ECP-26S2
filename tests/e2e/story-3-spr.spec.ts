@@ -18,7 +18,10 @@ test.describe("Story 3: SPR from a part number, approved through a signed link",
     await expect(page.getByTestId("spr-status")).toContainText("Submitted");
     await expect(page.getByTestId("spr-assignee")).toContainText("Janet");
 
-    // The approval request with its link is in the Outbox (the stand-in for email).
+    // The approval request with its link is in Janet's Outbox (the stand-in for her email). Priya cannot read it.
+    await page.goto("/outbox?type=spr_approval_request");
+    await expect(page.locator("details", { hasText: sprNo })).toHaveCount(0);
+    await signInAs(page, "janet");
     await page.goto("/outbox?type=spr_approval_request");
     const message = page.locator("details", { hasText: sprNo }).first();
     await message.locator("summary").click();
@@ -52,7 +55,8 @@ test.describe("Story 3: SPR from a part number, approved through a signed link",
     await expect(page.getByTestId("part-not-found")).toBeVisible();
     await expect(page.getByTestId("prefill-vendor")).toHaveCount(0);
 
-    // SPR-0004 from the seed is still waiting for Janet. Take its real link and change one character.
+    // SPR-0004 from the seed is still waiting for Janet. Take its real link from her Outbox and change one character.
+    await signInAs(page, "janet");
     await page.goto("/outbox?type=spr_reminder");
     const message = page.locator("details", { hasText: "SPR-0004" }).first();
     await message.locator("summary").click();

@@ -1,4 +1,4 @@
-// What: the mock sign-in page: pick one of the five personas from the deck.
+// What: the mock sign-in page: pick one of the personas (the deck's five roles, plus the IT administrator).
 // Who calls it: anyone not yet "signed in" is sent here by requirePersona().
 // To extend: personas come from data/navision/staff.json. Add a person there and they appear here.
 import { ROLE_LABELS } from "@/domain/audit";
@@ -12,6 +12,7 @@ const ROLE_SUMMARY: Record<StaffRole, string> = {
   approver: "Approves or rejects SPRs. Normally done from the emailed link, without signing in.",
   finance: "Confirms payments, reviews payment reminders and watches vendor payments.",
   purchase: "Matches goods receipts to invoices and packing lists and chases shipping documents.",
+  admin: "Looks after the system, not orders: email settings, every message in the Outbox, and the audit log.",
 };
 
 export default async function SignInPage() {
@@ -24,7 +25,7 @@ export default async function SignInPage() {
     <div className="centered-page">
       <h1>Spectra OrderFlow</h1>
       <p className="subtitle">
-        Proof of concept with synthetic sample data. Choose who you are for this session. There is no password: this is a persona
+        Proof of concept on sample data. Choose who you are for this session; each role sees only the pages it uses. There is no password: this is a persona
         picker, not real sign-in.
       </p>
       <div className="grid-2" style={{ marginTop: 20 }}>

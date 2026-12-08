@@ -3,9 +3,11 @@
 // To extend: real email or WhatsApp intake is another InboxSource adapter (src/adapters/inbox.ts); this page does not change.
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
+import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { TypeBadge } from "@/components/TypeBadge";
+import { canOpenPath } from "@/domain/access";
 import { DOCUMENT_SPECS, DOCUMENT_TYPES, LOW_CONFIDENCE_THRESHOLD } from "@/domain/documents";
 import { formatDateTime } from "@/domain/time";
 import { getDeps } from "@/services/deps";
@@ -23,6 +25,7 @@ function routeLink(document: { id: string; routedKind: string | null; routedId: 
 
 export default async function InboxPage(props: PageProps<"/inbox">) {
   const searchParams = await props.searchParams;
+  const persona = await requireArea("inbox");
   const deps = await getDeps();
   const waiting = (await listInbox(deps)).filter((entry) => entry.importedDocumentId === null);
   const documents = await listDocuments(deps);
@@ -145,7 +148,16 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
                   <td>
                     <TypeBadge document={document} />
                   </td>
-                  <td>{confirmed ? <Link href={route.href}>{route.label}</Link> : <span className="muted">Waits for type confirmation</span>}</td>
+                  <td>
+                    {/* Least privilege: link to where the document went only when this persona's role may open it. */}
+                    {!confirmed ? (
+                      <span className="muted">Waits for type confirmation</span>
+                    ) : canOpenPath(persona.role, route.href) ? (
+                      <Link href={route.href}>{route.label}</Link>
+                    ) : (
+                      route.label
+                    )}
+                  </td>
                   <td className="nowrap">
                     {!confirmed && sure ? (
                       <form action={confirmTypeAction} className="inline-form">

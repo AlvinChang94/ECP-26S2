@@ -20,6 +20,7 @@ The source of truth is the team's deck in docs/spec/. If this file and the deck 
 - Posting or export: writing a record into Navision (in the POC, writing an import file).
 - Due date (never "cut-off"). Order dashboard (never "command center" or "control tower").
 - Roles: sales team member, product manager, Janet (approver), Finance, purchase team. There is no manager role and no logistics role.
+  The team added one system persona, the IT administrator (role `admin`): system settings only, never business decisions (DECISIONS 57).
 
 ## Architecture rules
 - src/domain: pure functions and types. No file, database, network or clock access. Fully unit-tested.

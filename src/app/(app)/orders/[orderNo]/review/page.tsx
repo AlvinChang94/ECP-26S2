@@ -5,7 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam, toHighlights } from "@/app/_lib/highlights";
-import { actorOf, requirePersona } from "@/app/_lib/session";
+import { actorOf, requireArea } from "@/app/_lib/session";
 import { FlagCard, SeverityBadge } from "@/components/FlagCard";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -36,7 +36,7 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
   const searchParams = await props.searchParams;
   const selectedField = oneParam(searchParams.field);
   const versionId = oneParam(searchParams.version) ?? undefined;
-  const persona = await requirePersona();
+  const persona = await requireArea("poReview");
   const deps = await getDeps();
 
   let review: PoReview;

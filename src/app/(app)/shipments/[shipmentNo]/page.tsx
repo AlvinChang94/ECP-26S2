@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { FlagCard } from "@/components/FlagCard";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -33,7 +33,7 @@ function ResultBadge({ row }: { row: ReconciliationRow }) {
 export default async function ShipmentPage(props: PageProps<"/shipments/[shipmentNo]">) {
   const { shipmentNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   const deps = await getDeps();
 
   let view: ShipmentView;

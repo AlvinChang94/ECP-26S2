@@ -61,13 +61,13 @@ Open `AppUrl` (for example `http://54.x.x.x:3000`).
 ## Try stories 3 and 4 on AWS
 
 **Story 3: SPR approval by email.**
-1. Pick **Priya Nair**, SPRs, "Open pre-filled SPR", give a reason, **Submit to Janet**.
+1. Pick **Priya Nair**, SPRs, "Open pre-filled SPR", give a reason, **Submit to Janet**. (In the app, the approval request is in Janet's Outbox only: pick **Janet** to see it there.)
 2. Within a minute an email arrives in `DemoInbox`: "[OrderFlow test] SPR-0006: approval needed for ...". The first line says it would have gone to Janet.
 3. Click the link in the email. It opens the app (from an address inside `AllowedCidr`) without a login. Approve or reject: Priya gets the decision by email.
 4. Reminders: leave an SPR undecided. EventBridge Scheduler runs the due jobs every 5 minutes, so the 24-hour reminder arrives 24 hours later. To see it sooner, press **+24 h** in the top bar; the next scheduled run (or the button itself) sends it.
 
 **Story 4: payments.**
-1. Pick **Farah Lim**, Payments, open ORD-1034, **Confirm paid**. The warehouse email arrives in `DemoInbox`.
+1. Pick **Farah Lim**, Payments, open ORD-1034, **Confirm paid**. The warehouse email arrives in `DemoInbox` (in the app it is the warehouse's mail, so only **Alex Wong**, the IT administrator, sees it in the Outbox).
 2. Upload a proof of payment on the Inbox page: the PDF is stored in the S3 bucket (`DocumentBucketName` output; look in the S3 console under `documents/`).
 3. ORD-1036's payment reminder draft: review it and click **Send**; it is emailed then, not before.
 
@@ -103,6 +103,12 @@ sudo /usr/local/bin/orderflow-run-jobs             # run the due jobs now
 ```
 
 Each scheduled run is also listed under Systems Manager, Run Command, Command history.
+
+## Changing the sender or the receiving inbox
+
+No redeploy is needed. Sign in as **Alex Wong** (IT administrator), open **Email settings**, type the new addresses and **Save**: the next email uses them. For an address SES has not verified yet, click **Send verification email** and then the link SES emails to it (check spam); until then, emails from or to it fail and the Outbox says why. **Use the stack's addresses again** goes back to `SenderEmail` and `DemoInbox`. Every change is in the audit log; a demo reset keeps the settings.
+
+Addresses verified from that page are SES identities outside the stack. Do not later put one of them in the stack's `SenderEmail` or `DemoInbox`: CloudFormation would fail because the identity already exists (delete it in the SES console first).
 
 ## Spectra's data on AWS
 

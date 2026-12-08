@@ -5,7 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam, toHighlights } from "@/app/_lib/highlights";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { FlagCard } from "@/components/FlagCard";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
@@ -28,7 +28,7 @@ const PAYMENT_ACTIONS = new Set(["proof_matched", "proof_linked", "payment_confi
 export default async function PaymentPage(props: PageProps<"/payments/[orderNo]">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   const deps = await getDeps();
 
   let detail: PaymentDetail;

@@ -2,6 +2,8 @@
 // Who calls it: the "Outbox" link in the sidebar.
 // To extend: new notification types appear here automatically once a service sends them (see the guide recipe).
 import { readMessages } from "@/app/_lib/forms";
+import { requireArea } from "@/app/_lib/session";
+import { seesAllMessages } from "@/domain/access";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -13,14 +15,21 @@ import { listOutbox, notificationLabel } from "@/services/outbox";
 export default async function OutboxPage(props: PageProps<"/outbox">) {
   const searchParams = await props.searchParams;
   const type = typeof searchParams.type === "string" ? searchParams.type : "";
+  const persona = await requireArea("outbox");
+  // Least privilege: each persona reads its own mail; only the IT administrator sees every message (src/domain/access.ts).
+  const everything = seesAllMessages(persona.role);
   const deps = await getDeps();
-  const messages = await listOutbox(deps, { type: type || undefined });
+  const messages = await listOutbox(deps, { type: type || undefined, recipient: everything ? undefined : { name: persona.name, email: persona.email } });
 
   return (
     <>
       <PageHeader
         title="Outbox"
-        subtitle="Everything the system would send by email or chat. In this proof of concept nothing leaves the machine."
+        subtitle={
+          everything
+            ? "Every message the system sent by email or chat, to anyone. On AWS, emails also go out through Amazon SES."
+            : `Messages addressed to ${persona.name}. Messages for other people are only visible to them and to the IT administrator.`
+        }
       />
       <Notices messages={readMessages(searchParams)} />
       <form method="get" className="card row">

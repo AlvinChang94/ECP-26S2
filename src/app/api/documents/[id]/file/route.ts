@@ -1,11 +1,14 @@
 // What: route handler that returns the stored PDF of a document, for the PDF viewer and for downloading.
 // Who calls it: <PdfViewer fileUrl="/api/documents/ID/file" /> and "Open PDF" links.
 // To extend: with S3 this could redirect to a short-lived signed URL instead of streaming the bytes.
-import { getPersona } from "@/app/_lib/session";
+import { personaForArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
 
 export async function GET(_request: Request, context: RouteContext<"/api/documents/[id]/file">): Promise<Response> {
-  if (!(await getPersona())) return new Response("Pick a persona first.", { status: 401 });
+  // Documents belong to the roles that take them in (sales, Finance, purchase): src/domain/access.ts.
+  const persona = await personaForArea("inbox");
+  if (persona === "none") return new Response("Pick a persona first.", { status: 401 });
+  if (persona === "forbidden") return new Response("Your role does not use documents.", { status: 403 });
   const { id } = await context.params;
   const deps = await getDeps();
   const document = await deps.db.document.findUnique({ where: { id } });

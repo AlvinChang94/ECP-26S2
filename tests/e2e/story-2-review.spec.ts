@@ -42,6 +42,8 @@ test.describe("Story 2: review, remember corrections, approve the export", () =>
     // The correction is remembered for next time, and every change is in the audit log with who made it.
     await page.goto("/aliases");
     await expect(page.getByText("AB-1234X").first()).toBeVisible();
+    // The full audit log belongs to the IT administrator (least privilege).
+    await signInAs(page, "alex");
     await page.goto(`/audit?search=${orderNo}`);
     await expect(page.getByText("Sam Tan").first()).toBeVisible();
   });

@@ -45,10 +45,10 @@ test.describe("Story 5: receipts and shipment documents", () => {
     await expect(page.getByTestId("flag-DOCUMENT_DUE_SOON")).toHaveAttribute("data-decided", "false");
     await expect(page.getByTestId("shipment-status")).toContainText("Needs review");
 
-    // Finance may look at the shipment but cannot record anything on it.
+    // Least privilege: shipments belong to the purchase and sales teams. Finance cannot open the page at all.
     await signInAs(page, "farah");
     await page.goto(shipmentUrl);
-    await expect(page.getByTestId("resolve-DOCUMENT_DUE_SOON")).toBeDisabled();
-    await expect(page.getByTestId("request-awb_bl")).toBeDisabled();
+    await expect(page).toHaveURL(/\/payments/);
+    await expect(errorNotice(page)).toContainText("Receipts and shipments is not part of the Finance role");
   });
 });

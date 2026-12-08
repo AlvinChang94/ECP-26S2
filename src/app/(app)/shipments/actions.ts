@@ -4,12 +4,12 @@
 "use server";
 
 import { formText, runAction } from "@/app/_lib/forms";
-import { actorOf, requirePersona } from "@/app/_lib/session";
+import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
 import { assignShipment, editShipmentDocument, linkDocumentToShipment, recordResolution, reopenFinding, requestDocument, trackShipment } from "@/services/shipments";
 
 export async function trackShipmentAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   await runAction("/shipments", async () => {
     const { shipmentNo, created } = await trackShipment(await getDeps(), actorOf(persona), formText(formData, "reference"));
     return { goTo: `/shipments/${shipmentNo}`, notice: created ? `${shipmentNo} is now tracked.` : `${shipmentNo} already tracks this reference.` };
@@ -17,7 +17,7 @@ export async function trackShipmentAction(formData: FormData): Promise<void> {
 }
 
 export async function linkDocumentAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   await runAction("/shipments", async () => {
     const shipmentNo = await linkDocumentToShipment(await getDeps(), actorOf(persona), {
       documentId: formText(formData, "documentId"),
@@ -28,7 +28,7 @@ export async function linkDocumentAction(formData: FormData): Promise<void> {
 }
 
 export async function requestDocumentAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   const shipmentNo = formText(formData, "shipmentNo");
   await runAction(`/shipments/${shipmentNo}`, async () => {
     await requestDocument(await getDeps(), actorOf(persona), { shipmentNo, documentKey: formText(formData, "documentKey") });
@@ -37,7 +37,7 @@ export async function requestDocumentAction(formData: FormData): Promise<void> {
 }
 
 export async function assignShipmentAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   const shipmentNo = formText(formData, "shipmentNo");
   await runAction(`/shipments/${shipmentNo}`, async () => {
     await assignShipment(await getDeps(), actorOf(persona), { shipmentNo, staffId: formText(formData, "staffId") });
@@ -46,7 +46,7 @@ export async function assignShipmentAction(formData: FormData): Promise<void> {
 }
 
 export async function recordResolutionAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   const shipmentNo = formText(formData, "shipmentNo");
   await runAction(`/shipments/${shipmentNo}`, async () => {
     await recordResolution(await getDeps(), actorOf(persona), { shipmentNo, fingerprint: formText(formData, "fingerprint"), reason: formText(formData, "reason") });
@@ -55,7 +55,7 @@ export async function recordResolutionAction(formData: FormData): Promise<void> 
 }
 
 export async function reopenFindingAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   const shipmentNo = formText(formData, "shipmentNo");
   await runAction(`/shipments/${shipmentNo}`, async () => {
     await reopenFinding(await getDeps(), actorOf(persona), { shipmentNo, fingerprint: formText(formData, "fingerprint") });
@@ -65,7 +65,7 @@ export async function reopenFindingAction(formData: FormData): Promise<void> {
 
 /** Saves every input named "field:<key>" for one document of the shipment. */
 export async function editShipmentDocumentAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("shipments");
   const shipmentNo = formText(formData, "shipmentNo");
   await runAction(`/shipments/${shipmentNo}`, async () => {
     const changes: { field: string; value: string | null }[] = [];

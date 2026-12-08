@@ -1,6 +1,7 @@
 // What: one document: the PDF with highlighted fields, the detected type with a way to confirm or change it, and what was read.
 // Who calls it: links from the Inbox; the upload route sends people here after an upload.
 // To extend: once the type is confirmed the work continues on the routed page (order review, payments or shipment).
+import { requireArea } from "@/app/_lib/session";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
@@ -20,6 +21,7 @@ import { loadDocument, type LoadedDocument } from "@/services/documents";
 import { UserError } from "@/services/errors";
 
 export default async function DocumentPage(props: PageProps<"/documents/[id]">) {
+  await requireArea("inbox");
   const { id } = await props.params;
   const searchParams = await props.searchParams;
   const selectedField = oneParam(searchParams.field);

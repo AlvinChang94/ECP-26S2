@@ -4,12 +4,12 @@
 "use server";
 
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
-import { actorOf, requirePersona } from "@/app/_lib/session";
+import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
 import { createSpr, resendApprovalLink, submitSpr } from "@/services/spr";
 
 export async function createSprAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("spr");
   const partNo = formText(formData, "partNo");
   const orderNo = formText(formData, "orderNo");
   const quantityText = formText(formData, "quantity");
@@ -28,7 +28,7 @@ export async function createSprAction(formData: FormData): Promise<void> {
 }
 
 export async function submitSprAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("spr");
   const sprNo = formText(formData, "sprNo");
   await runAction(`/spr/${sprNo}`, async () => {
     await submitSpr(await getDeps(), actorOf(persona), sprNo);
@@ -37,7 +37,7 @@ export async function submitSprAction(formData: FormData): Promise<void> {
 }
 
 export async function resendLinkAction(formData: FormData): Promise<void> {
-  const persona = await requirePersona();
+  const persona = await requireArea("spr");
   const sprNo = formText(formData, "sprNo");
   await runAction(`/spr/${sprNo}`, async () => {
     await resendApprovalLink(await getDeps(), actorOf(persona), sprNo);

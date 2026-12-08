@@ -78,7 +78,7 @@ export const GoodsReceiptsFileSchema = z.object({ _note: note, goodsReceipts: z.
 export const StaffMemberSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
-  role: z.enum(["sales", "product_manager", "approver", "finance", "purchase"]),
+  role: z.enum(["sales", "product_manager", "approver", "finance", "purchase", "admin"]),
   email: z.string(),
 });
 export const StaffFileSchema = z.object({

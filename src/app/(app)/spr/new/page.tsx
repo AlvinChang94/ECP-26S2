@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam } from "@/app/_lib/highlights";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { displayMoney, formatMoney, marginPercent, parseQuantity, toMoney } from "@/domain/money";
@@ -14,7 +14,7 @@ import { createSprAction } from "../actions";
 
 export default async function NewSprPage(props: PageProps<"/spr/new">) {
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("spr");
   const partNo = (oneParam(searchParams.partNo) ?? "").trim();
   const quantityText = oneParam(searchParams.quantity) ?? "";
   const orderNo = oneParam(searchParams.orderNo) ?? "";

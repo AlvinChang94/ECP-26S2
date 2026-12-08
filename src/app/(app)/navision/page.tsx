@@ -1,6 +1,7 @@
 // What: a look inside "our form of Navision": the JSON files in data/navision and what the app has written to export/.
 // Who calls it: the "Mock Navision" link in the sidebar. Useful in a demo to show exactly what was exported.
 // To extend: this page only works with FileNavisionGateway. With a real Navision you would look in Navision itself.
+import { requireArea } from "@/app/_lib/session";
 import { PageHeader } from "@/components/PageHeader";
 import { FileNavisionGateway } from "@/adapters/navision/fileGateway";
 import { displayMoney } from "@/domain/money";
@@ -8,6 +9,7 @@ import { formatDate } from "@/domain/time";
 import { getDeps } from "@/services/deps";
 
 export default async function NavisionPage() {
+  await requireArea("navision");
   const deps = await getDeps();
   if (!(deps.navision instanceof FileNavisionGateway)) {
     return (

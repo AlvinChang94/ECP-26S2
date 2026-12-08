@@ -1,38 +1,41 @@
 // What: the frame around every signed-in page: sidebar navigation, top bar with the demo clock and the current persona.
 // Who calls it: Next.js wraps every page inside the (app) folder with this layout.
-// To extend: add a sidebar link to NAVIGATION below when you add a screen (see the developer guide recipe).
+// To extend: add a sidebar link to NAVIGATION below when you add a screen, with the area it belongs to (see the developer guide recipe).
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { requirePersona } from "@/app/_lib/session";
 import { NavLink } from "@/components/NavLink";
+import { type Area, canOpen } from "@/domain/access";
 import { ROLE_LABELS } from "@/domain/audit";
 import { formatDateTime } from "@/domain/time";
 import { getDeps } from "@/services/deps";
 import { advanceClockAction, runJobsAction } from "./actions";
 
-const NAVIGATION: { group: string; links: { href: string; label: string }[] }[] = [
-  { group: "Orders", links: [{ href: "/dashboard", label: "Order dashboard" }] },
+/** Each link names the area it belongs to; a persona sees only the links of the areas its role uses (src/domain/access.ts). */
+const NAVIGATION: { group: string; links: { href: string; label: string; area: Area }[] }[] = [
+  { group: "Orders", links: [{ href: "/dashboard", label: "Order dashboard", area: "orders" }] },
   {
     group: "Sales",
     links: [
-      { href: "/inbox", label: "Inbox and upload" },
-      { href: "/aliases", label: "Alias memory" },
+      { href: "/inbox", label: "Inbox and upload", area: "inbox" },
+      { href: "/aliases", label: "Alias memory", area: "aliases" },
     ],
   },
   {
     group: "Purchase",
     links: [
-      { href: "/spr", label: "SPRs" },
-      { href: "/shipments", label: "Receipts and shipments" },
+      { href: "/spr", label: "SPRs", area: "spr" },
+      { href: "/shipments", label: "Receipts and shipments", area: "shipments" },
     ],
   },
-  { group: "Finance", links: [{ href: "/payments", label: "Payments" }] },
+  { group: "Finance", links: [{ href: "/payments", label: "Payments", area: "payments" }] },
   {
     group: "System",
     links: [
-      { href: "/outbox", label: "Outbox" },
-      { href: "/audit", label: "Audit log" },
-      { href: "/navision", label: "Mock Navision" },
+      { href: "/outbox", label: "Outbox", area: "outbox" },
+      { href: "/audit", label: "Audit log", area: "audit" },
+      { href: "/navision", label: "Mock Navision", area: "navision" },
+      { href: "/settings", label: "Email settings", area: "settings" },
     ],
   },
 ];
@@ -48,14 +51,16 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <div className="brand">Spectra OrderFlow</div>
         <div className="brand-sub">Proof of concept</div>
         <nav>
-          {NAVIGATION.map((section) => (
-            <div key={section.group}>
-              <div className="nav-group">{section.group}</div>
-              {section.links.map((link) => (
-                <NavLink key={link.href} href={link.href} label={link.label} />
-              ))}
-            </div>
-          ))}
+          {NAVIGATION.map((section) => ({ ...section, links: section.links.filter((link) => canOpen(persona.role, link.area)) }))
+            .filter((section) => section.links.length > 0)
+            .map((section) => (
+              <div key={section.group}>
+                <div className="nav-group">{section.group}</div>
+                {section.links.map((link) => (
+                  <NavLink key={link.href} href={link.href} label={link.label} />
+                ))}
+              </div>
+            ))}
         </nav>
       </aside>
       <div className="main">

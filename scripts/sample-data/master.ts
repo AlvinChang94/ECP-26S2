@@ -69,6 +69,7 @@ export const UNKNOWN_CUSTOMERS = [
 
 /**
  * The approvedStaff / hierarchy file. Janet is the approver named in the deck; every other name is made up.
+ * Alex Wong is the IT administrator persona (system settings only); the deck has no such role.
  * Janet's planned leave is in the future so that, by default, SPRs go to her.
  */
 export const STAFF: StaffDirectory = {
@@ -79,6 +80,8 @@ export const STAFF: StaffDirectory = {
     { id: "marcus", name: "Marcus Lee", role: "approver", email: "marcus.lee@spectra.example" },
     { id: "farah", name: "Farah Lim", role: "finance", email: "farah.lim@spectra.example" },
     { id: "peter", name: "Peter Goh", role: "purchase", email: "peter.goh@spectra.example" },
+    // Not a deck role: the IT administrator the team added to manage system settings (DECISIONS 57).
+    { id: "alex", name: "Alex Wong", role: "admin", email: "it.admin@spectra.example" },
   ],
   approverId: "janet",
   standInId: "marcus",

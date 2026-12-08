@@ -72,13 +72,13 @@ Beacon Devices ordered 100 docking hubs (PC-4402) on 4 November with PO BD-PO-55
 ### 7. An SPR in two minutes (story 3), as Priya, then Janet
 
 - Switch to **Priya Nair**. SPRs, "Open pre-filled SPR" on UPS-650: vendor Beta Parts and the price come from Navision. Type a reason, **Submit to Janet**.
-- **Outbox**, open the approval request, copy its link into the **private window**: no login. Janet sees the evidence (stock, open orders, last price) and clicks **Approve**. Open the link again: it is closed. *"Signed, single use, expires in 48 hours."*
+- Switch to **Janet**: her **Outbox** holds the approval request (Priya's Outbox does not: each persona reads only its own mail). Copy its link into the **private window**: no login. Janet sees the evidence (stock, open orders, last price) and clicks **Approve**. Open the link again: it is closed. *"Signed, single use, expires in 48 hours."*
 - Optional, only now: back in the main window open **SPR-0004** and press **+24 h** twice: the 48-hour reminder, then the hand-over to Marcus Lee (her stand-in) appear.
 
 ### 8. Payment (story 4), as Farah, Finance
 
 - Switch to **Farah Lim**. **Payments**: Awaiting, Proof received and Paid with days waiting.
-- Open **ORD-1034** (proof matches exactly): **Confirm paid**. The Outbox has *"ORD-1034: payment confirmed, ready to pack"* for the warehouse. Say: **"The system never marks an order paid. Finance confirms; the warehouse is told, not blocked."**
+- Open **ORD-1034** (proof matches exactly): **Confirm paid**. The warehouse gets *"ORD-1034: payment confirmed, ready to pack"* (on AWS by email; in the app, the IT administrator Alex Wong sees it in the Outbox). Say: **"The system never marks an order paid. Finance confirms; the warehouse is told, not blocked."**
 - Open **ORD-1035**: short by 38.40. Confirm without a reason is refused.
 
 ### 9. Close: what it could mean (KPI replay)

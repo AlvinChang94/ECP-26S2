@@ -250,7 +250,7 @@ The sample POs already print "Delivery required by" (layout A) or "Required by" 
      );
    }
    ```
-3. [src/app/(app)/layout.tsx](../src/app/(app)/layout.tsx): add `{ href: "/vendors", label: "Vendors" }` to the right group in `NAVIGATION`.
+3. [src/app/(app)/layout.tsx](../src/app/(app)/layout.tsx): add `{ href: "/vendors", label: "Vendors", area: "vendors" }` to the right group in `NAVIGATION`. Add `vendors` to `AREAS` and to the roles that use it in [src/domain/access.ts](../src/domain/access.ts) (and to its test), and start the page with `await requireArea("vendors")` instead of `requirePersona()`: least privilege, DECISIONS 58.
 4. Run `npm run typecheck` once (it regenerates the route types).
 
 **See it:** `npm run dev`, the new link is in the sidebar. Use the CSS classes in [src/app/globals.css](../src/app/globals.css) (`card`, `table`, `badge-*`, `btn`, `tile`) instead of new styles.

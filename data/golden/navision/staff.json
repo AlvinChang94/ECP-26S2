@@ -36,6 +36,12 @@
       "name": "Peter Goh",
       "role": "purchase",
       "email": "peter.goh@spectra.example"
+    },
+    {
+      "id": "alex",
+      "name": "Alex Wong",
+      "role": "admin",
+      "email": "it.admin@spectra.example"
     }
   ],
   "approverId": "janet",

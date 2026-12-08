@@ -272,4 +272,5 @@ it("keeps a shipment resolution, linked PDF and order status when server setup r
     await replacementDeps.db.$disconnect();
     await workspace.cleanup();
   }
-}, 30_000);
+  // Runs migrations and the seed twice: about 20 s alone, over 30 s while the rest of the suite runs in parallel.
+}, 120_000);

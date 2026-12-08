@@ -3,7 +3,7 @@
 // To extend: add an action name to AUDIT_ACTIONS before recording a new kind of event.
 import type { StaffRole } from "./navision";
 
-/** The five staff roles from the deck, plus "system" for things the rules did by themselves (never a decision). */
+/** The staff roles (the deck's five plus the IT administrator), plus "system" for things the rules did by themselves (never a decision). */
 export type ActorRole = StaffRole | "system";
 
 export type Actor = { name: string; role: ActorRole };
@@ -16,6 +16,7 @@ export const ROLE_LABELS: Record<ActorRole, string> = {
   approver: "Approver (Janet)",
   finance: "Finance",
   purchase: "Purchase team",
+  admin: "IT administrator",
   system: "System",
 };
 
@@ -66,6 +67,8 @@ export const AUDIT_ACTIONS = [
   // system
   "jobs_run",
   "clock_changed",
+  "email_settings_changed",
+  "email_verification_requested",
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

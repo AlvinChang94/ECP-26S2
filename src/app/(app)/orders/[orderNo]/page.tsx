@@ -4,7 +4,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
+import { type Area, canOpen, canOpenPath } from "@/domain/access";
 import { Notices } from "@/components/Notices";
 import { OrderStatusBadge, ShipRiskBadge } from "@/components/OrderBadges";
 import { PageHeader } from "@/components/PageHeader";
@@ -32,7 +33,7 @@ const STATUS_LABELS: Record<string, string> = {
 export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("orders");
   const deps = await getDeps();
 
   let order;
@@ -53,6 +54,8 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
   // An order the customer placed by email starts from Spectra's own proforma invoice: it is already in Navision and has no PO versions.
   const proforma = versions.length === 0 ? await deps.db.document.findFirst({ where: { routedKind: "proforma", routedId: orderNo }, orderBy: { createdAt: "desc" } }) : null;
   const open = order.status === "open";
+  // Least privilege: links and buttons appear only for the areas this persona's role uses (src/domain/access.ts).
+  const can = (area: Area): boolean => canOpen(persona.role, area);
   const canRecordDelivery = open && (persona.role === "sales" || persona.role === "purchase");
 
   return (
@@ -65,16 +68,17 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
             : `Customer PO ${order.poNumber ?? "(number not read)"} · received ${formatDateTime(order.receivedAt)}`
         }
       >
-        {proforma ? (
+        {proforma && can("inbox") ? (
           <Link className="btn btn-secondary" href={`/documents/${proforma.id}`}>
             Open the proforma invoice
           </Link>
-        ) : (
+        ) : null}
+        {!proforma && can("poReview") ? (
           <Link className="btn btn-secondary" href={`/orders/${orderNo}/review`}>
             Review the PO
           </Link>
-        )}
-        {open && current?.status === "draft" ? (
+        ) : null}
+        {open && can("poReview") && current?.status === "draft" ? (
           <Link className="btn" href={`/orders/${orderNo}/preview`}>
             {current.kind === "cancellation" ? "Review the cancellation" : "Preview the export"}
           </Link>
@@ -84,7 +88,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
             Download PI (PDF)
           </a>
         ) : null}
-        {open ? (
+        {open && can("poReview") ? (
           <Link className="btn btn-danger" href={`/orders/${orderNo}/preview?mode=cancel`}>
             Cancel order
           </Link>
@@ -158,7 +162,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                   <td>{task.title}</td>
                   <td>{task.assignee}</td>
                   <td className="right">
-                    <Link href={task.href}>Open</Link>
+                    {canOpenPath(persona.role, task.href) ? <Link href={task.href}>Open</Link> : <span className="muted">their page</span>}
                   </td>
                 </tr>
               ))}
@@ -171,9 +175,13 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
             {overview.shipments.map((view, index) => (
               <span key={view.shipment.shipmentNo}>
                 {index > 0 ? ", " : ""}
-                <Link href={`/shipments/${view.shipment.shipmentNo}`}>
-                  {view.shipment.shipmentNo} ({view.direction === "inbound" ? "incoming" : "outgoing"}, {view.reference})
-                </Link>
+                {can("shipments") ? (
+                  <Link href={`/shipments/${view.shipment.shipmentNo}`}>
+                    {view.shipment.shipmentNo} ({view.direction === "inbound" ? "incoming" : "outgoing"}, {view.reference})
+                  </Link>
+                ) : (
+                  `${view.shipment.shipmentNo} (${view.direction === "inbound" ? "incoming" : "outgoing"}, ${view.reference})`
+                )}
               </span>
             ))}
           </p>
@@ -237,7 +245,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                   <tr>
                     <td className="muted">Proforma invoice</td>
                     <td>
-                      <Link href={`/documents/${proforma.id}`}>{order.piNumber}</Link> <span className="muted">issued {formatDateTime(order.piIssuedAt)}</span>
+                      {can("inbox") ? <Link href={`/documents/${proforma.id}`}>{order.piNumber}</Link> : order.piNumber} <span className="muted">issued {formatDateTime(order.piIssuedAt)}</span>
                     </td>
                   </tr>
                 </tbody>
@@ -320,11 +328,11 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                   return (
                     <tr key={version.id}>
                       <td>
-                        <Link href={`/orders/${orderNo}/review?version=${version.id}`}>Revision {version.revision}</Link>
+                        {can("poReview") ? <Link href={`/orders/${orderNo}/review?version=${version.id}`}>Revision {version.revision}</Link> : `Revision ${version.revision}`}
                       </td>
                       <td>{KIND_LABELS[version.kind] ?? version.kind}</td>
                       <td>{STATUS_LABELS[version.status] ?? version.status}</td>
-                      <td className="mono">{document ? <Link href={`/documents/${document.id}`}>{document.fileName}</Link> : "(missing)"}</td>
+                      <td className="mono">{document ? can("inbox") ? <Link href={`/documents/${document.id}`}>{document.fileName}</Link> : document.fileName : "(missing)"}</td>
                       <td>{version.exportedAt ? `${formatDateTime(version.exportedAt)} by ${version.exportedBy}` : ""}</td>
                     </tr>
                   );

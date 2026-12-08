@@ -3,7 +3,7 @@
 // To extend: the board is built by getPaymentBoard() in src/services/payments.ts; statuses come from src/domain/payment/status.ts.
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
-import { requirePersona } from "@/app/_lib/session";
+import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { PaymentBadge } from "@/components/PaymentBadge";
@@ -27,7 +27,7 @@ function dueText(daysUntilDue: number): string {
 
 export default async function PaymentsPage(props: PageProps<"/payments">) {
   const searchParams = await props.searchParams;
-  const persona = await requirePersona();
+  const persona = await requireArea("payments");
   const deps = await getDeps();
   const board = await getPaymentBoard(deps);
   const vendorPayments = await listVendorPayments(deps);

@@ -21,7 +21,7 @@ flowchart LR
   pack[("S3: Spectra data pack<br/>private, read-only for the app")] -.->|"GetObject at setup / reset"| app
   app -->|"SendEmail"| ses["SES"] --> inbox["DemoInbox"]
   sched["EventBridge Scheduler<br/>every 5 min"] -->|"ssm:SendCommand"| ssm["Systems Manager"] -->|"POST /api/jobs/run (localhost + secret)"| app
-  app -.->|"GetSecretValue at setup"| sm["Secrets Manager"]
+  app -.->|"GetSecretValue at setup, each start, every 5 min"| sm["Secrets Manager"]
   budget["AWS Budgets"] -.-> inbox
 ```
 
@@ -41,7 +41,7 @@ flowchart LR
 | Spectra's data pack | A second S3 bucket, read-only for the app | Client data must stay out of the public repository; a separate bucket lets the server read it without being able to change it (DECISIONS 54). |
 | Email | SES | Pay per message, no mail server to run, works from an IAM role. |
 | Reminders on time | EventBridge Scheduler → Systems Manager Run Command | No extra Lambda and no network path to the jobs endpoint from outside: the command runs on the server itself. |
-| Secrets | Secrets Manager (RDS-managed password) | No password in the template, in Git, or in the CI system. |
+| Secrets | Secrets Manager (RDS-managed password, rotated every 7 days) | No password in the template, in Git, or in the CI system. The server reads the current password before every app start and every 5 minutes (DECISIONS 55). |
 | Infrastructure as code | CloudFormation (YAML) | The team's choice; no extra tool to install; checked by `cfn-lint` in CI. |
 
 ## The six Well-Architected pillars

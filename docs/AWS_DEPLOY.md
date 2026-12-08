@@ -178,6 +178,7 @@ From then on, a push to `main` that passes every check updates the stack and the
 | Outbox says "SES could not send it: MessageRejected" | An address is not verified, or the account is in the SES sandbox | Click the verification emails; keep `DemoInbox` as the test recipient. |
 | The app does not open | Your IP changed, or the server is stopped | Check `curl https://checkip.amazonaws.com`, then deploy again with the new `AllowedCidr`. |
 | Prisma says it cannot open a TLS connection | The RDS certificate bundle is missing | Check that `/etc/orderflow/rds-global-bundle.pem` exists; rerun the download line from `infra/ec2/setup.sh`. |
+| Every page gives a 500 error; `journalctl -u orderflow` says "pool failed to retrieve a connection from pool" | The app has an old database password. Secrets Manager rotates the RDS password every 7 days | Servers set up from 9 Dec 2026 refresh it before every start and every 5 minutes. On an older server run `/usr/local/bin/orderflow-refresh-db --restart-if-changed` (or `bash /opt/orderflow/app/infra/ec2/refresh-db-credentials.sh` then `systemctl restart orderflow`). |
 | `ExpiredToken` from the AWS CLI | Your sign-in expired | `aws sso login` or new keys, then repeat the command. |
 
 ## Security, in short

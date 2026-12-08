@@ -11,13 +11,14 @@ source /etc/orderflow/stack.env
 as_app() { sudo -u orderflow -H env NODE_EXTRA_CA_CERTS="$RDS_CA" PATH="/opt/node/bin:/usr/bin:/bin" bash -c "cd $APP_DIR && $1"; }
 
 echo "== $(date -u +%FT%TZ) updating to the latest $REPO_BRANCH"
-as_app "git fetch --quiet origin $REPO_BRANCH && git reset --hard origin/$REPO_BRANCH"
+# checkout -B also follows a change of branch (REPO_BRANCH in /etc/orderflow/stack.env).
+as_app "git fetch --quiet origin $REPO_BRANCH && git checkout --quiet -B $REPO_BRANCH origin/$REPO_BRANCH"
 as_app "npm ci"
+# The database password may have been rotated since the last start; migrations need the current one.
+bash "$APP_DIR/infra/ec2/refresh-db-credentials.sh"
 # Prisma reads DATABASE_URL from the environment; load it from .env for this one command.
 as_app "set -a && source .env && set +a && npx prisma migrate deploy --config prisma.mysql.config.ts"
 as_app "npm run build"
-install -m 755 "$APP_DIR/infra/ec2/run-jobs.sh" /usr/local/bin/orderflow-run-jobs
-install -m 755 "$APP_DIR/infra/ec2/update.sh" /usr/local/bin/orderflow-update
-install -m 755 "$APP_DIR/infra/ec2/reset-demo.sh" /usr/local/bin/orderflow-reset-demo
+bash "$APP_DIR/infra/ec2/install-commands.sh"
 systemctl restart orderflow
 echo "== $(date -u +%FT%TZ) done: $(as_app 'git log -1 --format=%h\ %s')"

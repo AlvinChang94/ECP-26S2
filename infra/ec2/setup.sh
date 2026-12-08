@@ -98,9 +98,8 @@ WantedBy=multi-user.target
 UNIT
 
 # 9. The command EventBridge Scheduler runs (through Systems Manager) every few minutes.
-install -m 755 "$APP_DIR/infra/ec2/run-jobs.sh" /usr/local/bin/orderflow-run-jobs
-install -m 755 "$APP_DIR/infra/ec2/update.sh" /usr/local/bin/orderflow-update
-install -m 755 "$APP_DIR/infra/ec2/reset-demo.sh" /usr/local/bin/orderflow-reset-demo
+# Also the drop-in that refreshes the database password (rotated every 7 days) before every app start.
+bash "$APP_DIR/infra/ec2/install-commands.sh"
 
 systemctl daemon-reload
 systemctl enable --now orderflow

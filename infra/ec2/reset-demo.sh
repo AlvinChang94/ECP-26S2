@@ -10,6 +10,8 @@ as_app() { sudo -u orderflow -H env NODE_EXTRA_CA_CERTS="$RDS_CA" PATH="/opt/nod
 
 echo "== $(date -u +%FT%TZ) resetting the demo"
 bash "$APP_DIR/infra/ec2/load-data-pack.sh"
+# The seed connects to the database: make sure .env has the current (rotated) password.
+bash "$APP_DIR/infra/ec2/refresh-db-credentials.sh"
 as_app "npm run seed -- --reset-mysql"
 # The app chooses its data pack (DATA_PACK=auto) when it starts, so restart it to pick up a pack that was just loaded.
 systemctl restart orderflow

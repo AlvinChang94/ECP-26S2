@@ -109,5 +109,5 @@ No UI library and no CSS framework: one hand-written stylesheet (`src/app/global
 
 ## Repository
 
-- Work is on the branch `orderflow-poc`. The files of an earlier, unrelated experiment were already deleted from the working folder before this build started; the deletion is part of the first commit and the old files remain in git history on `main`.
+- `main` is the one branch everything follows (December 2026): the team merges its work there, CI deploys from it, and the AWS server builds it (`RepoBranch=main`). Short-lived branches are deleted once merged. The build started on a branch called `orderflow-poc`; the files of an earlier, unrelated experiment were deleted in its first commit and remain in git history.
 - Generated sample data is committed, so tests run on a clean clone before `npm run seed`. The generator is deterministic (same bytes on every run), which a test checks.

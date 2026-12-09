@@ -11,9 +11,23 @@ const COMMANDS = {
 const region = process.env.AWS_REGION ?? "ap-southeast-1";
 const stackName = process.env.ORDERFLOW_STACK ?? "orderflow";
 
-/** Calls the AWS CLI directly (no shell), so Git Bash cannot rewrite the "/usr/local/bin/..." path. */
+/**
+ * Calls the AWS CLI directly (no shell), so Git Bash cannot rewrite the "/usr/local/bin/..." path.
+ * UTF-8 output: on Windows the CLI otherwise fails ("'charmap' codec can't encode character") on symbols in the server's output.
+ */
 function aws(args: string[]): string {
-  return execFileSync("aws", [...args, "--region", region, "--output", "text"], { encoding: "utf8" }).trim();
+  return execFileSync("aws", [...args, "--region", region, "--output", "text"], {
+    encoding: "utf8",
+    env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
+  }).trim();
+}
+
+/**
+ * The command as the server runs it: its output (errors included) reduced to plain ASCII, so no symbol from a build log can
+ * break printing it on a laptop. pipefail keeps the command's own success or failure as the result.
+ */
+function serverCommand(run: string): string {
+  return `bash -o pipefail -c '${run} 2>&1 | LC_ALL=C tr -cd "[:print:][:space:]"'`;
 }
 
 async function main(): Promise<void> {
@@ -28,7 +42,7 @@ async function main(): Promise<void> {
   const commandId = aws([
     "ssm", "send-command", "--instance-ids", instanceId, "--document-name", "AWS-RunShellScript",
     "--comment", `OrderFlow ${name} from a laptop`, "--timeout-seconds", "1800",
-    "--parameters", JSON.stringify({ commands: [command.run], executionTimeout: ["1800"] }),
+    "--parameters", JSON.stringify({ commands: [serverCommand(command.run)], executionTimeout: ["1800"] }),
     "--query", "Command.CommandId",
   ]);
 

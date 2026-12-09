@@ -73,7 +73,7 @@ Beacon Devices ordered 100 docking hubs (PC-4402) on 4 November with PO BD-PO-55
 
 - Switch to **Priya Nair**. SPRs, "Open pre-filled SPR" on UPS-650: vendor Beta Parts and the price come from Navision. Type a reason, **Submit to Janet**.
 - Switch to **Janet**: her **Outbox** holds the approval request (Priya's Outbox does not: each persona reads only its own mail). Copy its link into the **private window**: no login. Janet sees the evidence (stock, open orders, last price) and clicks **Approve**. Open the link again: it is closed. *"Signed, single use, expires in 48 hours."*
-- Optional, only now: back in the main window open **SPR-0004** and press **+24 h** twice: the 48-hour reminder, then the hand-over to Marcus Lee (her stand-in) appear.
+- Optional, only now: back in the main window open **SPR-0004** and press **+24 h**: the 48-hour reminder, then the hand-over to Marcus Lee (her stand-in), then his 96-hour reminder, and finally *"Every approval link has expired"* with a message to Priya, who clicks **Send a new approval link**. Janet's **I am away** switch on the SPR list sends new SPRs straight to Marcus.
 
 ### 8. Payment (story 4), as Farah, Finance
 

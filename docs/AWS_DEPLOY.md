@@ -104,9 +104,20 @@ sudo /usr/local/bin/orderflow-run-jobs             # run the due jobs now
 
 Each scheduled run is also listed under Systems Manager, Run Command, Command history.
 
+## Resetting the demo or updating the server from a laptop
+
+```bash
+npm run aws:reset-demo   # empties the database, reloads Spectra's pack, replays the history (about 3 minutes)
+npm run aws:update       # fetches the latest main, installs, migrates, builds, restarts (about 5 minutes)
+```
+
+Both use the AWS CLI you are signed in with, find the server from the stack's outputs (`ORDERFLOW_STACK` and `AWS_REGION` change the defaults `orderflow` and `ap-southeast-1`), and print the server's output. The same commands can be run in a Session Manager shell on the server: `sudo /usr/local/bin/orderflow-reset-demo`. A reset keeps the email settings and does not email the replayed history.
+
 ## Changing the sender or the receiving inbox
 
 No redeploy is needed. Sign in as **Alex Wong** (IT administrator), open **Email settings**, type the new addresses and **Save**: the next email uses them. For an address SES has not verified yet, click **Send verification email** and then the link SES emails to it (check spam); until then, emails from or to it fail and the Outbox says why. **Use the stack's addresses again** goes back to `SenderEmail` and `DemoInbox`. Every change is in the audit log; a demo reset keeps the settings.
+
+**One inbox per person.** Under "Who receives each person's email", give any staff member (for example the stand-in, Marcus Lee) or the warehouse its own inbox; several people may share one. Blank means the receiving inbox. Click **Send verification email** for each new inbox and then the link SES sends to it.
 
 Addresses verified from that page are SES identities outside the stack. Do not later put one of them in the stack's `SenderEmail` or `DemoInbox`: CloudFormation would fail because the identity already exists (delete it in the SES console first).
 

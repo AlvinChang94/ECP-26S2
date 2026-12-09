@@ -6,7 +6,7 @@
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
-import { createSpr, resendApprovalLink, submitSpr } from "@/services/spr";
+import { createSpr, resendApprovalLink, setApproverAway, submitSpr } from "@/services/spr";
 
 export async function createSprAction(formData: FormData): Promise<void> {
   const persona = await requireArea("spr");
@@ -42,5 +42,15 @@ export async function resendLinkAction(formData: FormData): Promise<void> {
   await runAction(`/spr/${sprNo}`, async () => {
     await resendApprovalLink(await getDeps(), actorOf(persona), sprNo);
     return { notice: "A new approval link was written to the Outbox." };
+  });
+}
+
+/** The approver's "I am away" / "I am back" switch on the SPR list. */
+export async function setAwayAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("spr");
+  const away = formText(formData, "away") === "true";
+  await runAction("/spr", async () => {
+    await setApproverAway(await getDeps(), actorOf(persona), away);
+    return { notice: away ? "You are marked as away. New SPRs go to your stand-in." : "Welcome back. New SPRs come to you again." };
   });
 }

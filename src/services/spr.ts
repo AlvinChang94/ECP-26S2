@@ -8,12 +8,12 @@ import type { Actor } from "@/domain/audit";
 import { sha256OfText } from "@/domain/hash";
 import { formatMoney, parseQuantity, toMoney } from "@/domain/money";
 import type { NavItem, NavVendor, StaffDirectory, StaffMember } from "@/domain/navision";
-import { buildSprApprovalRequest, buildSprDecision, buildSprEscalation, buildSprReminder, type SprMessageData } from "@/domain/notifications";
+import { buildSprApprovalRequest, buildSprDecision, buildSprEscalation, buildSprLapsed, buildSprReminder, type SprMessageData } from "@/domain/notifications";
 import { toCustomerPo } from "@/domain/po/types";
 import { createApprovalToken, verifyApprovalToken } from "@/domain/spr/approvalLink";
-import { chooseAssignee, nextSprStatus, planReminders, type SprStatus, validateSprDraft } from "@/domain/spr/stateMachine";
+import { chooseAssignee, nextSprStatus, planReminders, type ReminderStep, type SprStatus, validateSprDraft } from "@/domain/spr/stateMachine";
 import { type DemandLine, type SprSuggestion, suggestSprs } from "@/domain/spr/suggestions";
-import { addHours, formatDateTime } from "@/domain/time";
+import { addHours, formatDateTime, hoursBetween } from "@/domain/time";
 import { recordAudit } from "./audit";
 import { nextReference } from "./counters";
 import type { Deps } from "./deps";
@@ -245,7 +245,7 @@ export async function submitSpr(deps: Deps, actor: Actor, sprNo: string): Promis
 
   const now = deps.clock.now();
   const directory = await deps.navision.getStaffDirectory();
-  const assignment = chooseAssignee(directory, now);
+  const assignment = chooseAssignee(directory, now, { approverAway: await isApproverAway(deps) });
   const evidence = await buildEvidence(deps, draft);
   const spr = await deps.db.spr.update({
     where: { sprNo },
@@ -255,7 +255,7 @@ export async function submitSpr(deps: Deps, actor: Actor, sprNo: string): Promis
   for (const step of planReminders(now)) {
     await deps.db.scheduledJob.create({
       data: {
-        type: step.kind === "reminder" ? "spr_reminder" : "spr_escalation",
+        type: JOB_TYPES[step.kind],
         dueAt: step.dueAt,
         status: "pending",
         entityType: "spr",
@@ -272,7 +272,7 @@ export async function submitSpr(deps: Deps, actor: Actor, sprNo: string): Promis
     entityType: "spr",
     entityId: sprNo,
     orderNo: spr.sourceOrderNo,
-    summary: `${actor.name} submitted ${sprNo}. An approval link went to ${assignment.assignee.name}${assignment.toStandIn ? " (stand-in)" : ""}; reminders are set for 24, 48 and 72 hours.`,
+    summary: `${actor.name} submitted ${sprNo}. An approval link went to ${assignment.assignee.name}${assignment.toStandIn ? " (stand-in)" : ""}; reminders at 24 and 48 hours, the hand-over to the stand-in at 72, one more reminder at 96, and a check at 144 hours that tells the requester if every link has expired.`,
     reason: assignment.note,
   });
 }
@@ -285,7 +285,10 @@ export async function resendApprovalLink(deps: Deps, actor: Actor, sprNo: string
   const directory = await deps.navision.getStaffDirectory();
   const assignee = staffByName(directory, spr.assignedTo);
   requireThat(assignee, `${spr.assignedTo} is no longer in the staff file.`);
-  await deps.notifier.send(buildSprApprovalRequest(assignee, await messageData(deps, spr, assignee), spr.routingNote));
+  const data = await messageData(deps, spr, assignee);
+  await deps.notifier.send(buildSprApprovalRequest(assignee, data, spr.routingNote));
+  // The new link has its own expiry: if nobody uses it, the requester is told again then.
+  await scheduleLapseCheck(deps, sprNo, data.linkExpiresAt);
   await recordAudit(deps, {
     actor,
     action: "spr_reminder_sent",
@@ -297,6 +300,9 @@ export async function resendApprovalLink(deps: Deps, actor: Actor, sprNo: string
 }
 
 // ------------------------------------------------------------------------------------- reminders (run by runDueJobs)
+
+/** The ScheduledJob type for each step of the reminder ladder (src/domain/spr/stateMachine.ts). */
+const JOB_TYPES: Record<ReminderStep["kind"], string> = { reminder: "spr_reminder", escalate: "spr_escalation", lapse_check: "spr_lapse_check" };
 
 const SYSTEM: Actor = { name: "OrderFlow (system)", role: "system" };
 
@@ -314,7 +320,7 @@ export async function sprReminderJob(deps: Deps, job: SprJob): Promise<string> {
   let assignee = staffByName(directory, spr.assignedTo);
   let current = spr;
 
-  const assignment = chooseAssignee(directory, deps.clock.now());
+  const assignment = chooseAssignee(directory, deps.clock.now(), { approverAway: await isApproverAway(deps) });
   if (assignment.toStandIn && assignee?.id !== assignment.assignee.id) {
     assignee = assignment.assignee;
     current = await deps.db.spr.update({ where: { sprNo: spr.sprNo }, data: { assignedTo: assignee.name, routingNote: assignment.note } });
@@ -360,6 +366,91 @@ export async function sprEscalationJob(deps: Deps, job: SprJob): Promise<string>
     summary: note,
   });
   return `${spr.sprNo}: handed to the stand-in ${standIn.name} after ${hours} hours.`;
+}
+
+/**
+ * When the last approval link runs out (144 hours, or the expiry of a link sent again): if nobody decided, the product manager
+ * is told, because there is no one above the stand-in to escalate to. A link still open moves the check to that link's expiry.
+ */
+export async function sprLapseCheckJob(deps: Deps, job: SprJob): Promise<string> {
+  const spr = await getSpr(deps, job.entityId);
+  if (spr.status !== "Submitted") return `${spr.sprNo}: no lapse notice, it is already ${spr.status}.`;
+  const now = deps.clock.now();
+  const links = await deps.db.approvalToken.findMany({ where: { sprNo: spr.sprNo, usedAt: null, revokedAt: null }, orderBy: { expiresAt: "desc" } });
+  const latest = links[0]?.expiresAt ?? null;
+  if (latest && latest > now) {
+    await scheduleLapseCheck(deps, spr.sprNo, latest);
+    return `${spr.sprNo}: a link is still open until ${formatDateTime(latest)}; the check moves there.`;
+  }
+  const directory = await deps.navision.getStaffDirectory();
+  const requester = staffByName(directory, spr.requestedBy);
+  if (!requester) return `${spr.sprNo}: every link expired, but ${spr.requestedBy} is not in the staff file to be told.`;
+  await deps.notifier.send(
+    buildSprLapsed(requester, {
+      sprNo: spr.sprNo,
+      partNo: spr.partNo,
+      quantity: spr.quantity,
+      assignedTo: spr.assignedTo ?? "the approver",
+      hoursWaiting: spr.submittedAt ? Math.floor(hoursBetween(spr.submittedAt, now)) : 0,
+      lastLinkExpiredAt: latest ?? now,
+    }),
+  );
+  await recordAudit(deps, {
+    actor: SYSTEM,
+    action: "spr_lapsed",
+    entityType: "spr",
+    entityId: spr.sprNo,
+    orderNo: spr.sourceOrderNo,
+    summary: `Every approval link for ${spr.sprNo} expired with no decision from ${spr.assignedTo}. ${requester.name} was told and can send a new link.`,
+  });
+  return `${spr.sprNo}: every approval link expired; ${requester.name} was told.`;
+}
+
+/** One pending lapse check per SPR, due when its newest link expires (a minute after, so the link has really expired). */
+async function scheduleLapseCheck(deps: Pick<Deps, "db" | "clock">, sprNo: string, linkExpiresAt: Date): Promise<void> {
+  const dueAt = new Date(linkExpiresAt.getTime() + 60_000);
+  const pending = await deps.db.scheduledJob.findFirst({ where: { entityType: "spr", entityId: sprNo, type: "spr_lapse_check", status: "pending" } });
+  if (pending) {
+    if (pending.dueAt < dueAt) await deps.db.scheduledJob.update({ where: { id: pending.id }, data: { dueAt } });
+    return;
+  }
+  await deps.db.scheduledJob.create({
+    data: { type: "spr_lapse_check", dueAt, status: "pending", entityType: "spr", entityId: sprNo, payloadJson: JSON.stringify({ afterHours: 0 }), createdAt: deps.clock.now() },
+  });
+}
+
+// ------------------------------------------------------------------------------------- the approver's availability
+
+/** Janet's "I am away" switch (stored as an app setting). While it is on, new SPRs go straight to the stand-in. */
+export const APPROVER_AWAY_SETTING = "spr.approverAway";
+
+export async function isApproverAway(deps: Pick<Deps, "db">): Promise<boolean> {
+  return (await deps.db.appSetting.findUnique({ where: { key: APPROVER_AWAY_SETTING } }))?.value === "true";
+}
+
+/**
+ * The approver marks herself as away (or back). Only the approver herself can: it is her availability.
+ * SPRs already waiting for her move to the stand-in at their next reminder, the same way planned leave works.
+ */
+export async function setApproverAway(deps: Pick<Deps, "db" | "clock" | "navision">, actor: Actor, away: boolean): Promise<void> {
+  const directory = await deps.navision.getStaffDirectory();
+  const approver = directory.staff.find((member) => member.id === directory.approverId);
+  const standIn = directory.staff.find((member) => member.id === directory.standInId);
+  requireThat(approver && actor.name === approver.name, `Only ${approver?.name ?? "the approver"} can say whether she is away.`);
+  if ((await isApproverAway(deps)) === away) return;
+  if (away) await deps.db.appSetting.upsert({ where: { key: APPROVER_AWAY_SETTING }, create: { key: APPROVER_AWAY_SETTING, value: "true" }, update: { value: "true" } });
+  else await deps.db.appSetting.delete({ where: { key: APPROVER_AWAY_SETTING } });
+  await recordAudit(deps, {
+    actor,
+    action: "approver_away_changed",
+    entityType: "system",
+    entityId: APPROVER_AWAY_SETTING,
+    oldValue: away ? "available" : "away",
+    newValue: away ? "away" : "available",
+    summary: away
+      ? `${actor.name} marked herself as away: new SPRs go to ${standIn?.name ?? "the stand-in"}, and waiting ones move at their next reminder.`
+      : `${actor.name} is back: new SPRs come to her again.`,
+  });
 }
 
 // ------------------------------------------------------------------------------------- the approval link
@@ -449,6 +540,12 @@ export async function decideSpr(deps: Deps, token: string, input: { decision: "a
     summary: `${view.recipient} ${transition.status.toLowerCase()} ${spr.sprNo} (${spr.quantity} x ${spr.partNo}) through the approval link. Pending reminders were cancelled.`,
   });
   return spr;
+}
+
+/** When the newest approval link that can still be used expires, or null when none can (every link expired, used or revoked). */
+export async function openLinkUntil(deps: Pick<Deps, "db" | "clock">, sprNo: string): Promise<Date | null> {
+  const newest = await deps.db.approvalToken.findFirst({ where: { sprNo, usedAt: null, revokedAt: null }, orderBy: { expiresAt: "desc" } });
+  return newest && newest.expiresAt > deps.clock.now() ? newest.expiresAt : null;
 }
 
 /** The reminder jobs of an SPR, for showing the schedule on its page. */

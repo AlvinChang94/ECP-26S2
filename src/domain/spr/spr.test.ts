@@ -40,11 +40,13 @@ describe("SPR state machine", () => {
 });
 
 describe("reminder schedule", () => {
-  it("is 24 and 48 hours as reminders, then 72 hours as the hand-over to the stand-in", () => {
+  it("is 24 and 48 hours as reminders, 72 hours as the hand-over to the stand-in, a reminder at 96 and the lapse check at 144", () => {
     expect(REMINDER_SCHEDULE).toEqual([
       { afterHours: 24, kind: "reminder" },
       { afterHours: 48, kind: "reminder" },
       { afterHours: 72, kind: "escalate" },
+      { afterHours: 96, kind: "reminder" },
+      { afterHours: 144, kind: "lapse_check" },
     ]);
   });
 
@@ -54,6 +56,8 @@ describe("reminder schedule", () => {
       ["2026-11-17T01:00:00.000Z", "reminder"],
       ["2026-11-18T01:00:00.000Z", "reminder"],
       ["2026-11-19T01:00:00.000Z", "escalate"],
+      ["2026-11-20T01:00:00.000Z", "reminder"],
+      ["2026-11-22T01:00:00.000Z", "lapse_check"],
     ]);
   });
 

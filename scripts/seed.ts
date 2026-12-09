@@ -7,7 +7,7 @@ import path from "node:path";
 import { FakeClock } from "../src/adapters/clock";
 import { loadConfig } from "../src/adapters/config";
 import type { Db } from "../src/adapters/db";
-import { EMAIL_SETTING_KEYS } from "../src/adapters/sesNotifier";
+import { EMAIL_SETTINGS_PREFIX } from "../src/adapters/sesNotifier";
 import { pinDemoClock } from "../src/services/clockControl";
 import { buildDeps, CLOCK_OFFSET_SETTING } from "../src/services/deps";
 import { generateSampleData } from "./sample-data/generate";
@@ -55,8 +55,8 @@ async function emptyDemoDatabase(db: Db): Promise<void> {
   await db.order.deleteMany();
   await db.document.deleteMany();
   await db.counter.deleteMany();
-  // System settings (the email addresses the IT administrator set) are not demo data: a reset keeps them.
-  await db.appSetting.deleteMany({ where: { key: { notIn: Object.values(EMAIL_SETTING_KEYS) } } });
+  // System settings (every "email." address the IT administrator set) are not demo data: a reset keeps them.
+  await db.appSetting.deleteMany({ where: { NOT: { key: { startsWith: EMAIL_SETTINGS_PREFIX } } } });
 }
 
 async function main(): Promise<void> {

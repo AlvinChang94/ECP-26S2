@@ -29,6 +29,19 @@ const PLAIN_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  */
 export const EMAIL_SETTING_KEYS = { sender: "email.sender", recipient: "email.recipient" } as const;
 
+/**
+ * Per person: "email.route.<their address in the staff file>" = the inbox that really receives their email (set by the IT
+ * administrator, for example a separate inbox for the stand-in). Several people may share one inbox. It wins over the receiving inbox.
+ */
+export const EMAIL_ROUTE_PREFIX = "email.route.";
+
+/** Every email setting starts with this, so a demo reset can keep them all. */
+export const EMAIL_SETTINGS_PREFIX = "email.";
+
+export function emailRouteKey(staffAddress: string): string {
+  return `${EMAIL_ROUTE_PREFIX}${staffAddress.trim().toLowerCase()}`;
+}
+
 export class SesNotifier extends OutboxNotifier {
   private readonly client: SesSender;
 
@@ -52,8 +65,9 @@ export class SesNotifier extends OutboxNotifier {
     if (!message || message.status !== "sent" || message.deliveredAt) return;
 
     const { fromAddress, testRecipient } = await this.currentAddresses();
-    const testing = testRecipient !== null;
-    const to = testRecipient ?? message.toAddress;
+    const routed = await this.db.appSetting.findUnique({ where: { key: emailRouteKey(message.toAddress) } });
+    const testing = testRecipient !== null || routed !== null;
+    const to = routed?.value ?? testRecipient ?? message.toAddress;
     if (!PLAIN_EMAIL.test(to)) {
       await this.record(messageId, null, `Not sent: "${message.toAddress}" is not an email address.`);
       return;

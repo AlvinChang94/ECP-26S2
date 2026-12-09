@@ -7,7 +7,7 @@ import type { Deps } from "./deps";
 import { shipDateAlertSweep } from "./orderDashboard";
 import { latePayerDraftSweep, vendorPaymentReminderSweep } from "./payments";
 import { documentDueAlertSweep } from "./shipments";
-import { sprEscalationJob, sprReminderJob } from "./spr";
+import { sprEscalationJob, sprLapseCheckJob, sprReminderJob } from "./spr";
 
 export type DueJob = { id: string; type: string; entityType: string; entityId: string; payloadJson: string; dueAt: Date };
 
@@ -17,10 +17,11 @@ export type JobHandler = (deps: Deps, job: DueJob, now: Date) => Promise<string>
 /** Looks for things that have become due (for example a document due date) and returns one line per action taken. */
 export type Sweep = (deps: Deps, now: Date) => Promise<string[]>;
 
-/** One handler per ScheduledJob.type. Story 3 schedules the SPR reminders at 24, 48 and 72 hours. */
+/** One handler per ScheduledJob.type. Story 3 schedules reminders at 24 and 48 hours, the hand-over at 72, a reminder at 96 and the lapse check at 144. */
 const JOB_HANDLERS: Record<string, JobHandler> = {
   spr_reminder: sprReminderJob,
   spr_escalation: sprEscalationJob,
+  spr_lapse_check: sprLapseCheckJob,
 };
 
 /** Checks that run on every call. Each must be safe to repeat: the Outbox dedupe key stops double sending. */

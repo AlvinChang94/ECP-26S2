@@ -6,7 +6,7 @@
 import { formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
-import { requestEmailVerification, saveEmailSettings, revertToStackAddresses } from "@/services/emailSettings";
+import { requestEmailVerification, revertToStackAddresses, saveEmailSettings, savePersonRoutes } from "@/services/emailSettings";
 
 export async function saveEmailSettingsAction(formData: FormData): Promise<void> {
   const persona = await requireArea("settings");
@@ -32,4 +32,19 @@ export async function requestVerificationAction(formData: FormData): Promise<voi
   await runAction("/settings", async () => ({
     notice: await requestEmailVerification(await getDeps(), actorOf(persona), formText(formData, "address")),
   }));
+}
+
+/** Saves the "Deliver to" column: one row per person, blank for the receiving inbox. */
+export async function savePersonRoutesAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("settings");
+  const staffAddresses = formData.getAll("staffAddress").map(String);
+  const deliverTo = formData.getAll("deliverTo").map(String);
+  await runAction("/settings", async () => {
+    const { changed } = await savePersonRoutes(
+      await getDeps(),
+      actorOf(persona),
+      staffAddresses.map((staffAddress, index) => ({ staffAddress, deliverTo: deliverTo[index] ?? "" })),
+    );
+    return { notice: changed === 0 ? "Nothing changed." : `Saved ${changed} change${changed === 1 ? "" : "s"}. Verify any new inbox below before it can receive email.` };
+  });
 }

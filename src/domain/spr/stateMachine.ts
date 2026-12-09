@@ -34,15 +34,24 @@ export function isFinal(status: SprStatus): boolean {
 export type ReminderStep = {
   /** Hours after submission. */
   afterHours: number;
-  /** "reminder" nudges whoever must decide; "escalate" hands the SPR to the stand-in. */
-  kind: "reminder" | "escalate";
+  /**
+   * "reminder" nudges whoever must decide; "escalate" hands the SPR to the stand-in;
+   * "lapse_check" tells the product manager when every approval link has expired without a decision.
+   */
+  kind: "reminder" | "escalate" | "lapse_check";
 };
 
-/** The deck's ladder: remind at 24 and 48 hours, hand over to Janet's stand-in at 72 hours. */
+/**
+ * The deck's ladder: remind at 24 and 48 hours, hand over to Janet's stand-in at 72 hours. Added by the team (DECISIONS 61):
+ * one reminder to the stand-in at 96 hours, and at 144 hours, when that reminder's 48-hour link runs out, a check that tells
+ * the product manager if every link has expired with no decision. There is no one above the stand-in to escalate to.
+ */
 export const REMINDER_SCHEDULE: ReminderStep[] = [
   { afterHours: 24, kind: "reminder" },
   { afterHours: 48, kind: "reminder" },
   { afterHours: 72, kind: "escalate" },
+  { afterHours: 96, kind: "reminder" },
+  { afterHours: 144, kind: "lapse_check" },
 ];
 
 export type PlannedReminder = ReminderStep & { dueAt: Date };
@@ -67,13 +76,20 @@ export type Assignment = {
 };
 
 /**
- * Who must decide an SPR submitted (or reminded) at `at`: the approver, unless she is on planned leave,
- * in which case her stand-in gets it straight away.
+ * Who must decide an SPR submitted (or reminded) at `at`: the approver, unless she is on planned leave or has marked herself
+ * as away in the app, in which case her stand-in gets it straight away.
  */
-export function chooseAssignee(directory: StaffDirectory, at: Date): Assignment {
+export function chooseAssignee(directory: StaffDirectory, at: Date, options: { approverAway?: boolean } = {}): Assignment {
   const approver = directory.staff.find((member) => member.id === directory.approverId);
   const standIn = directory.staff.find((member) => member.id === directory.standInId);
   if (!approver || !standIn) throw new Error("The staff file must name an approver and a stand-in who are both in the staff list.");
+  if (options.approverAway) {
+    return {
+      assignee: standIn,
+      toStandIn: true,
+      note: `${approver.name} marked herself as away, so this SPR comes to ${standIn.name} as the stand-in.`,
+    };
+  }
   const leave = leaveCovering(approver.id, directory.plannedLeave, at);
   if (leave) {
     return {

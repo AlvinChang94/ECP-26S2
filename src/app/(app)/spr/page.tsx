@@ -10,7 +10,8 @@ import { SprStatusBadge } from "@/components/spr/SprFacts";
 import { displayMoney, formatMoney, toMoney } from "@/domain/money";
 import { formatDateTime, hoursBetween } from "@/domain/time";
 import { getDeps } from "@/services/deps";
-import { listSprs, listSuggestedSprs } from "@/services/spr";
+import { isApproverAway, listSprs, listSuggestedSprs } from "@/services/spr";
+import { setAwayAction } from "./actions";
 
 export default async function SprListPage(props: PageProps<"/spr">) {
   const searchParams = await props.searchParams;
@@ -20,6 +21,11 @@ export default async function SprListPage(props: PageProps<"/spr">) {
   const sprs = await listSprs(deps);
   const now = deps.clock.now();
   const canRaise = persona.role === "product_manager";
+  const directory = await deps.navision.getStaffDirectory();
+  const approver = directory.staff.find((member) => member.id === directory.approverId);
+  const standIn = directory.staff.find((member) => member.id === directory.standInId);
+  const away = await isApproverAway(deps);
+  const isTheApprover = approver !== undefined && persona.name === approver.name;
 
   return (
     <>
@@ -31,6 +37,27 @@ export default async function SprListPage(props: PageProps<"/spr">) {
         ) : null}
       </PageHeader>
       <Notices messages={readMessages(searchParams)} />
+
+      {/* The approver's own availability: while she is away, new SPRs go straight to the stand-in (src/services/spr.ts). */}
+      {isTheApprover ? (
+        <div className="card row" data-testid="approver-availability">
+          <span>
+            {away
+              ? `You are marked as away: new SPRs go to ${standIn?.name ?? "the stand-in"}, and waiting ones move at their next reminder.`
+              : `You receive new SPRs. Going on leave? Mark yourself as away and they go to ${standIn?.name ?? "the stand-in"} instead.`}
+          </span>
+          <form action={setAwayAction}>
+            <input type="hidden" name="away" value={away ? "false" : "true"} />
+            <button className="btn btn-secondary btn-small" type="submit">
+              {away ? "I am back" : "I am away"}
+            </button>
+          </form>
+        </div>
+      ) : away ? (
+        <div className="notice notice-info" data-testid="approver-away">
+          {approver?.name} is marked as away: new SPRs go to {standIn?.name ?? "the stand-in"}.
+        </div>
+      ) : null}
 
       <div className="card card-tight">
         <div className="card-title">Suggested SPRs: open orders need more than the stock on hand ({suggestions.length})</div>

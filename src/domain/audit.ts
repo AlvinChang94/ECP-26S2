@@ -48,6 +48,8 @@ export const AUDIT_ACTIONS = [
   "spr_approved",
   "spr_rejected",
   "spr_link_rejected",
+  "spr_lapsed",
+  "approver_away_changed",
   // payments
   "proof_matched",
   "proof_linked",

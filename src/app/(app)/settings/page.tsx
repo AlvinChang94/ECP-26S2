@@ -1,4 +1,4 @@
-// What: the Email settings page: which address emails come from and which inbox receives them, with their Amazon SES verification status.
+// What: the Email settings page: which address emails come from, which inbox receives them (in general and per person), with their Amazon SES status.
 // Who calls it: the "Email settings" link in the sidebar, shown to the IT administrator only (src/domain/access.ts).
 // To extend: the rules live in src/services/emailSettings.ts; SesNotifier reads the same settings for every email.
 import { readMessages } from "@/app/_lib/forms";
@@ -6,8 +6,8 @@ import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { getDeps } from "@/services/deps";
-import { type AddressSetting, getEmailSettings } from "@/services/emailSettings";
-import { requestVerificationAction, saveEmailSettingsAction, revertToStackAddressesAction } from "./actions";
+import { type AddressSetting, getEmailSettings, listPersonRoutes } from "@/services/emailSettings";
+import { requestVerificationAction, revertToStackAddressesAction, saveEmailSettingsAction, savePersonRoutesAction } from "./actions";
 
 const STATUS_TEXT: Record<AddressSetting["status"], { label: string; className: string }> = {
   verified: { label: "Verified in SES", className: "badge badge-ok" },
@@ -54,7 +54,9 @@ function AddressRow(props: { title: string; explanation: string; setting: Addres
 export default async function SettingsPage(props: PageProps<"/settings">) {
   const searchParams = await props.searchParams;
   await requireArea("settings");
-  const settings = await getEmailSettings(await getDeps());
+  const deps = await getDeps();
+  const settings = await getEmailSettings(deps);
+  const routes = await listPersonRoutes(deps);
   const ses = settings.sending === "ses";
 
   return (
@@ -101,6 +103,68 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
             />
           </tbody>
         </table>
+      </div>
+
+      <div className="card card-tight" data-testid="person-routes">
+        <div className="card-title">Who receives each person&apos;s email</div>
+        <form action={savePersonRoutesAction}>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Person</th>
+                <th>Address in the staff file</th>
+                <th>Deliver to</th>
+                <th>Amazon SES</th>
+              </tr>
+            </thead>
+            <tbody>
+              {routes.map((route) => (
+                <tr key={route.staffAddress} data-testid={`route-${route.staffAddress}`}>
+                  <td>
+                    <strong>{route.name}</strong>
+                    <div className="muted small">{route.roleLabel}</div>
+                  </td>
+                  <td className="mono muted">{route.staffAddress}</td>
+                  <td>
+                    <input type="hidden" name="staffAddress" value={route.staffAddress} />
+                    <input
+                      name="deliverTo"
+                      type="email"
+                      defaultValue={route.deliverTo ?? ""}
+                      placeholder={`receiving inbox (${settings.recipient.address ?? "none"})`}
+                      aria-label={`Deliver ${route.name}'s email to`}
+                    />
+                  </td>
+                  <td>
+                    {route.deliverTo && route.status ? <span className={STATUS_TEXT[route.status].className}>{STATUS_TEXT[route.status].label}</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row" style={{ padding: "8px 16px 16px" }}>
+            <button className="btn" type="submit">
+              Save who receives what
+            </button>
+            <span className="muted small">
+              Blank: the receiving inbox. Several people may share one inbox. Customers and vendors always use the receiving inbox.
+            </span>
+          </div>
+        </form>
+        {ses
+          ? routes
+              .filter((route) => route.deliverTo && route.status !== "verified")
+              .filter((route, index, all) => all.findIndex((other) => other.deliverTo === route.deliverTo) === index)
+              .map((route) => (
+                <form key={route.deliverTo} action={requestVerificationAction} className="row" style={{ padding: "0 16px 12px" }}>
+                  <input type="hidden" name="address" value={route.deliverTo ?? ""} />
+                  <span className="muted small">{route.deliverTo} is not verified yet.</span>
+                  <button className="btn btn-secondary btn-small" type="submit">
+                    Send verification email
+                  </button>
+                </form>
+              ))
+          : null}
       </div>
 
       <div className="grid-2">

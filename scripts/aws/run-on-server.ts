@@ -1,0 +1,61 @@
+// What: runs one of the AWS server's commands from a laptop and prints its output: reset the demo, or update to the latest main.
+// Who calls it: `npm run aws:reset-demo` and `npm run aws:update`. Uses the AWS CLI you signed in with (`aws configure` or `aws sso login`); no keys here.
+// To extend: add a command to COMMANDS; it must be one of the orderflow-* commands infra/ec2/install-commands.sh installs on the server.
+import { execFileSync } from "node:child_process";
+
+const COMMANDS = {
+  "reset-demo": { run: "/usr/local/bin/orderflow-reset-demo", what: "Reset the demo (empties the database, reloads Spectra's pack, replays the history)" },
+  update: { run: "/usr/local/bin/orderflow-update", what: "Update the server to the latest main (install, migrate, build, restart)" },
+} as const;
+
+const region = process.env.AWS_REGION ?? "ap-southeast-1";
+const stackName = process.env.ORDERFLOW_STACK ?? "orderflow";
+
+/** Calls the AWS CLI directly (no shell), so Git Bash cannot rewrite the "/usr/local/bin/..." path. */
+function aws(args: string[]): string {
+  return execFileSync("aws", [...args, "--region", region, "--output", "text"], { encoding: "utf8" }).trim();
+}
+
+async function main(): Promise<void> {
+  const name = process.argv[2] as keyof typeof COMMANDS;
+  const command = COMMANDS[name];
+  if (!command) {
+    console.error(`Usage: tsx scripts/aws/run-on-server.ts ${Object.keys(COMMANDS).join(" | ")}`);
+    process.exit(1);
+  }
+  const instanceId = aws(["cloudformation", "describe-stacks", "--stack-name", stackName, "--query", "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue | [0]"]);
+  console.log(`${command.what} on ${instanceId} (stack ${stackName}, ${region}). This takes a few minutes...`);
+  const commandId = aws([
+    "ssm", "send-command", "--instance-ids", instanceId, "--document-name", "AWS-RunShellScript",
+    "--comment", `OrderFlow ${name} from a laptop`, "--timeout-seconds", "1800",
+    "--parameters", JSON.stringify({ commands: [command.run], executionTimeout: ["1800"] }),
+    "--query", "Command.CommandId",
+  ]);
+
+  for (let attempt = 0; attempt < 180; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+    let status = "Pending";
+    try {
+      status = aws(["ssm", "get-command-invocation", "--command-id", commandId, "--instance-id", instanceId, "--query", "Status"]);
+    } catch {
+      continue; // the invocation is not visible for the first seconds
+    }
+    if (["Pending", "InProgress", "Delayed"].includes(status)) continue;
+    const output = aws(["ssm", "get-command-invocation", "--command-id", commandId, "--instance-id", instanceId, "--query", "StandardOutputContent"]);
+    const errors = aws(["ssm", "get-command-invocation", "--command-id", commandId, "--instance-id", instanceId, "--query", "StandardErrorContent"]);
+    console.log(output.split("\n").slice(-25).join("\n"));
+    if (status !== "Success") {
+      console.error(`${status}. Errors:\n${errors.split("\n").slice(-25).join("\n")}`);
+      process.exit(1);
+    }
+    console.log(`Done (${status}).`);
+    return;
+  }
+  console.error(`Still running after 30 minutes. Check Systems Manager, Run Command, command ${commandId}.`);
+  process.exit(1);
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});

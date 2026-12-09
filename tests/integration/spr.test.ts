@@ -84,7 +84,7 @@ describe("creating an SPR from a part number", () => {
 });
 
 describe("submitting", () => {
-  it("goes to Janet with a signed link in the Outbox and reminders planned at 24, 48 and 72 hours", async () => {
+  it("goes to Janet with a signed link in the Outbox and the reminder ladder planned at 24, 48, 72, 96 and 144 hours", async () => {
     const sprNo = await submitted();
     const spr = await getSpr(workspace.deps, sprNo);
     expect(spr).toMatchObject({ status: "Submitted", assignedTo: "Janet", routingNote: null });
@@ -100,6 +100,8 @@ describe("submitting", () => {
       ["spr_reminder", 24, "pending"],
       ["spr_reminder", 48, "pending"],
       ["spr_escalation", 72, "pending"],
+      ["spr_reminder", 96, "pending"],
+      ["spr_lapse_check", 144, "pending"],
     ]);
   });
 

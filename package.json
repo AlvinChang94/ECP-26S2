@@ -17,6 +17,8 @@
     "seed:spectra": "tsx scripts/seed.ts --spectra",
     "seed:synthetic": "tsx scripts/seed.ts --regenerate-data --synthetic",
     "pack:upload": "tsx scripts/spectra/upload-pack.ts",
+    "aws:reset-demo": "tsx scripts/aws/run-on-server.ts reset-demo",
+    "aws:update": "tsx scripts/aws/run-on-server.ts update",
     "presentation:import": "tsx scripts/spectra/import-originals.ts",
     "presentation:preview": "node --require ./scripts/spectra/presentation-env.cjs node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3221",
     "typecheck": "next typegen && tsc --noEmit",

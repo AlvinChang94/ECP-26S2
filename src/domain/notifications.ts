@@ -9,6 +9,7 @@ export const NOTIFICATION_TYPES = {
   spr_reminder: "SPR reminder",
   spr_escalation: "SPR sent to stand-in",
   spr_decision: "SPR decision",
+  spr_lapsed: "SPR: every approval link expired",
   warehouse_payment_confirmed: "Warehouse: payment confirmed",
   customer_payment_reminder: "Customer payment reminder",
   vendor_payment_due: "Vendor payment due",
@@ -102,6 +103,31 @@ export function buildSprReminder(recipient: Recipient, data: SprMessageData, hou
     entityType: "spr",
     entityId: data.sprNo,
     dedupeKey: `spr-reminder:${data.sprNo}:${hoursWaiting}h`,
+  };
+}
+
+/**
+ * To the product manager: nobody decided and every approval link has expired. The system cannot escalate further
+ * (there is no one above the stand-in), so a person chooses the next step.
+ */
+export function buildSprLapsed(requester: Recipient, data: { sprNo: string; partNo: string; quantity: number; assignedTo: string; hoursWaiting: number; lastLinkExpiredAt: Date }): OutgoingMessage {
+  return {
+    type: "spr_lapsed",
+    channel: "email",
+    ...to(requester),
+    subject: `${data.sprNo}: no decision after ${data.hoursWaiting} hours, and every approval link has expired`,
+    body:
+      `Hello ${requester.name},
+
+${data.sprNo} (${data.quantity} x ${data.partNo}) is still waiting for ${data.assignedTo}. ` +
+      `Every approval link has expired (the last one on ${formatDateTime(data.lastLinkExpiredAt)}), and reminders have stopped.
+
+` +
+      `What you can do: open ${data.sprNo} and click "Send a new approval link", or contact ${data.assignedTo} directly. ` +
+      `The SPR stays open until someone decides it; nothing is approved or rejected by itself.`,
+    entityType: "spr",
+    entityId: data.sprNo,
+    dedupeKey: `spr-lapsed:${data.sprNo}:${data.lastLinkExpiredAt.toISOString()}`,
   };
 }
 

@@ -12,7 +12,8 @@ echo "== $(date -u +%FT%TZ) resetting the demo"
 bash "$APP_DIR/infra/ec2/load-data-pack.sh"
 # The seed connects to the database: make sure .env has the current (rotated) password.
 bash "$APP_DIR/infra/ec2/refresh-db-credentials.sh"
-as_app "npm run seed -- --reset-mysql"
+# The replayed history's messages stay in the Outbox only (as on first boot); only what happens from now on is emailed.
+as_app "NOTIFIER=outbox npm run seed -- --reset-mysql"
 # The app chooses its data pack (DATA_PACK=auto) when it starts, so restart it to pick up a pack that was just loaded.
 systemctl restart orderflow
 echo "== $(date -u +%FT%TZ) demo reset"

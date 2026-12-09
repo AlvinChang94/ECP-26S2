@@ -22,10 +22,13 @@ test.describe("Least privilege and system settings", () => {
     await expect(page.getByTestId("email-sender")).toBeVisible();
     await page.locator("input[name=sender]").fill("demo-sender@example.org");
     await page.locator("input[name=recipient]").fill("demo-inbox@example.org");
-    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(successNotice(page)).toContainText("Saved");
     await expect(page.getByTestId("email-sender")).toContainText("demo-sender@example.org");
     await expect(page.getByTestId("email-sender")).toContainText("Changed in the app");
+
+    // Each person's email can go to its own inbox; the stand-in is listed, and blank means the receiving inbox.
+    await expect(page.getByTestId("route-marcus.lee@spectra.example")).toContainText("stand-in");
 
     // The change is in the full audit log, which only the IT administrator can open.
     await page.goto("/audit");

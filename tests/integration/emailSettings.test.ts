@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EmailIdentities, IdentityStatus } from "@/adapters/emailIdentities";
 import { SesNotifier, type SesSender } from "@/adapters/sesNotifier";
 import type { Actor } from "@/domain/audit";
-import { getEmailSettings, requestEmailVerification, revertToStackAddresses, saveEmailSettings } from "@/services/emailSettings";
+import { getEmailSettings, listPersonRoutes, requestEmailVerification, revertToStackAddresses, saveEmailSettings, savePersonRoutes } from "@/services/emailSettings";
 import { UserError } from "@/services/errors";
 import { listOutbox } from "@/services/outbox";
 import { createTempWorkspace, type TempWorkspace } from "../../scripts/temp-workspace";
@@ -110,6 +110,67 @@ describe("email settings (IT administrator)", () => {
     expect(identities.requested).toEqual(["new-inbox@example.org"]);
     await expect(requestEmailVerification(workspace.deps, SAM, "x@example.org")).rejects.toThrow("Only the IT administrator");
     expect(await workspace.deps.db.auditEvent.count({ where: { action: "email_verification_requested" } })).toBe(1);
+  });
+});
+
+describe("who receives each person's email (IT administrator)", () => {
+  let workspace: TempWorkspace;
+  let sent: { to: string[]; body: string }[];
+  const fakeSes = {
+    send: async (command: unknown) => {
+      if (!(command instanceof SendEmailCommand)) throw new Error("unexpected command");
+      sent.push({ to: command.input.Destination?.ToAddresses ?? [], body: command.input.Content?.Simple?.Body?.Text?.Data ?? "" });
+      return { MessageId: "fake" };
+    },
+  } as unknown as SesSender;
+
+  beforeEach(() => {
+    workspace = createTempWorkspace({ navisionSource: path.join(DATA_DIR, "golden", "navision"), now: TEST_NOW, env: { NOTIFIER: "ses", ...STACK } });
+    workspace.deps.emailIdentities = new FakeIdentities({ "stand-in@example.org": "verified" });
+    sent = [];
+  });
+  afterEach(async () => {
+    await workspace.cleanup();
+  });
+
+  const notifier = () =>
+    new SesNotifier(workspace.deps.db, workspace.clock, { region: "ap-southeast-1", fromAddress: STACK.SES_FROM_ADDRESS, testRecipient: STACK.SES_TEST_RECIPIENT }, fakeSes);
+  const email = (toName: string, toAddress: string) => ({ type: "spr_escalation" as const, channel: "email" as const, toName, toAddress, subject: "S", body: "B" });
+
+  it("lists every staff member and the warehouse; by default all of them use the receiving inbox", async () => {
+    const routes = await listPersonRoutes(workspace.deps);
+    expect(routes.map((route) => [route.name, route.deliverTo])).toEqual(expect.arrayContaining([["Marcus Lee", null], ["Janet", null], ["Warehouse team", null]]));
+    expect(routes.find((route) => route.name === "Marcus Lee")?.roleLabel).toBe("Approver (Janet) (stand-in)");
+  });
+
+  it("sends the stand-in's email to his own inbox; several people may share one inbox; blank goes back to the receiving inbox", async () => {
+    await expect(savePersonRoutes(workspace.deps, SAM, [{ staffAddress: "marcus.lee@spectra.example", deliverTo: "x@example.org" }])).rejects.toThrow("Only the IT administrator");
+    await expect(savePersonRoutes(workspace.deps, ALEX, [{ staffAddress: "marcus.lee@spectra.example", deliverTo: "not an address" }])).rejects.toThrow("is not an email address");
+    await expect(savePersonRoutes(workspace.deps, ALEX, [{ staffAddress: "stranger@example.org", deliverTo: "x@example.org" }])).rejects.toThrow("is not in the staff file");
+
+    const { changed } = await savePersonRoutes(workspace.deps, ALEX, [
+      { staffAddress: "marcus.lee@spectra.example", deliverTo: " Stand-In@Example.org " },
+      { staffAddress: "janet@spectra.example", deliverTo: "stand-in@example.org" }, // the same inbox twice: allowed
+      { staffAddress: "priya.nair@spectra.example", deliverTo: "" },
+    ]);
+    expect(changed).toBe(2);
+    const routes = await listPersonRoutes(workspace.deps);
+    expect(routes.find((route) => route.name === "Marcus Lee")).toMatchObject({ deliverTo: "stand-in@example.org", status: "verified" });
+
+    await notifier().send(email("Marcus Lee", "marcus.lee@spectra.example"));
+    await notifier().send(email("Priya Nair", "priya.nair@spectra.example"));
+    expect(sent.map((message) => message.to)).toEqual([["stand-in@example.org"], ["stack-inbox@example.org"]]);
+    expect(sent[0].body).toContain("In real use this would go to Marcus Lee <marcus.lee@spectra.example>");
+
+    await savePersonRoutes(workspace.deps, ALEX, [{ staffAddress: "marcus.lee@spectra.example", deliverTo: "" }]);
+    await notifier().send(email("Marcus Lee", "marcus.lee@spectra.example"));
+    expect(sent.at(-1)?.to).toEqual(["stack-inbox@example.org"]);
+    const audit = await workspace.deps.db.auditEvent.findMany({ where: { action: "email_settings_changed" }, orderBy: { id: "asc" } });
+    expect(audit.map((event) => event.summary)).toEqual([
+      "Alex Wong set Marcus Lee's email to go to stand-in@example.org (was the receiving inbox).",
+      "Alex Wong set Janet's email to go to stand-in@example.org (was the receiving inbox).",
+      "Alex Wong set Marcus Lee's email to go to the receiving inbox (was stand-in@example.org).",
+    ]);
   });
 });
 

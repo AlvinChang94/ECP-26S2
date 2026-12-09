@@ -16,10 +16,14 @@ import { listEntityTimeline } from "@/services/audit";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { listOutbox, notificationLabel } from "@/services/outbox";
-import { getSpr, listSprJobs, parseEvidence } from "@/services/spr";
+import { getSpr, listSprJobs, openLinkUntil, parseEvidence } from "@/services/spr";
 import { resendLinkAction, submitSprAction } from "../actions";
 
-const JOB_LABELS: Record<string, string> = { spr_reminder: "Reminder", spr_escalation: "Hand over to the stand-in" };
+const JOB_LABELS: Record<string, string> = {
+  spr_reminder: "Reminder",
+  spr_escalation: "Hand over to the stand-in",
+  spr_lapse_check: "Tell the requester if every link has expired",
+};
 const JOB_STATUS: Record<string, { label: string; badge: string }> = {
   pending: { label: "Scheduled", badge: "badge-info" },
   done: { label: "Sent", badge: "badge-ok" },
@@ -40,6 +44,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
     throw error;
   }
   const jobs = await listSprJobs(deps, sprNo);
+  const linkOpenUntil = spr.status === "Submitted" ? await openLinkUntil(deps, sprNo) : null;
   const messages = await listOutbox(deps, { entityType: "spr", entityId: sprNo });
   const timeline = await listEntityTimeline(deps, "spr", sprNo);
   const now = deps.clock.now();
@@ -82,6 +87,14 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                   {Math.floor(hoursBetween(spr.submittedAt, now))} hours).
                 </p>
                 {spr.routingNote ? <div className="notice notice-info">{spr.routingNote}</div> : null}
+                {linkOpenUntil ? (
+                  <p className="muted small">The newest approval link works until {formatDateTime(linkOpenUntil)}.</p>
+                ) : (
+                  <div className="notice notice-error" role="alert" data-testid="links-expired">
+                    Every approval link has expired and nobody has decided. Nothing happens by itself from here: send a new link, or contact{" "}
+                    {spr.assignedTo} directly.
+                  </div>
+                )}
                 <form action={resendLinkAction}>
                   <input type="hidden" name="sprNo" value={sprNo} />
                   <button className="btn btn-secondary btn-small" type="submit" disabled={!isProductManager}>

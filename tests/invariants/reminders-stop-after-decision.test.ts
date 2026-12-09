@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runDueJobs } from "@/services/jobs";
 import { listOutbox } from "@/services/outbox";
+import { REMINDER_SCHEDULE } from "@/domain/spr/stateMachine";
 import { createSpr, decideSpr, getSpr, latestApprovalTokenFromOutbox, listSprJobs, submitSpr } from "@/services/spr";
 import { createWorkspace, PRIYA, type TestWorkspace } from "../helpers/workspace";
 
@@ -61,7 +62,7 @@ describe("INVARIANT: reminders stop once the SPR is decided", () => {
     // Every job that had not run is cancelled at the moment of the decision...
     const jobs = await listSprJobs(workspace.deps, sprNo);
     expect(jobs.filter((job) => job.status === "pending")).toEqual([]);
-    expect(jobs.filter((job) => job.status === "cancelled")).toHaveLength(3 - remindersBefore);
+    expect(jobs.filter((job) => job.status === "cancelled")).toHaveLength(REMINDER_SCHEDULE.length - remindersBefore);
 
     // ...and however long we wait, nothing more is sent.
     const lines = await letAWeekPass();
@@ -78,6 +79,7 @@ describe("INVARIANT: reminders stop once the SPR is decided", () => {
 
     const lines = await letAWeekPass();
     expect(lines.filter((line) => line.startsWith(decided))).toEqual([]);
-    expect(lines.filter((line) => line.startsWith(waiting))).toHaveLength(3);
+    // 24 and 48 h reminders, the 72 h hand-over, the 96 h reminder to the stand-in, and the 144 h notice to the requester.
+    expect(lines.filter((line) => line.startsWith(waiting))).toHaveLength(5);
   });
 });

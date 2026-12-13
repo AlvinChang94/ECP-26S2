@@ -4,7 +4,7 @@
 import type { DocumentRow, OrderRow, ShipmentDocumentRow, ShipmentRow } from "@/adapters/db";
 import { canActOnShipment } from "@/domain/access";
 import { type Actor, SYSTEM_ACTOR, type TimelineEntry } from "@/domain/audit";
-import { DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, isDocumentType } from "@/domain/documents";
+import { DETACH_WORDS, type DetachCause, DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, isDocumentType } from "@/domain/documents";
 import type { FieldEdit, FieldValues } from "@/domain/fields";
 import { attachDecisions, type Flag, flagTitle, type FlagWithDecision, makeFlag, sortFlags, validateDecisionInput } from "@/domain/flags";
 import type { NavGoodsReceipt, NavPurchaseOrder, StaffMember } from "@/domain/navision";
@@ -440,7 +440,7 @@ export async function attachShipmentDocument(deps: Pick<Deps, "db" | "navision" 
 }
 
 /** Undoes attachShipmentDocument when a person changes the document's type. The shipment itself stays. */
-export async function detachShipmentDocument(deps: Pick<Deps, "db" | "clock">, actor: Actor, document: DocumentRow): Promise<void> {
+export async function detachShipmentDocument(deps: Pick<Deps, "db" | "clock">, actor: Actor, document: DocumentRow, cause: DetachCause = "retyped"): Promise<void> {
   const link = await deps.db.shipmentDocument.findUnique({ where: { documentId: document.id } });
   if (!link) return;
   await deps.db.shipmentDocument.delete({ where: { id: link.id } });
@@ -451,7 +451,7 @@ export async function detachShipmentDocument(deps: Pick<Deps, "db" | "clock">, a
     entityType: "shipment",
     entityId: link.shipmentNo,
     orderNo: shipment?.orderNo ?? null,
-    summary: `${document.fileName} was taken off ${link.shipmentNo} because ${actor.name} changed its document type.`,
+    summary: `${document.fileName} was taken off ${link.shipmentNo} because ${DETACH_WORDS[cause].because(actor.name, document.fileName)}.`,
   });
 }
 

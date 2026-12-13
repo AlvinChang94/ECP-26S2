@@ -158,7 +158,7 @@ model Delivery {
 /// Sales Purchase Requisition raised by a product manager and decided by Janet (or her stand-in).
 model Spr {
   sprNo           String    @id // SPR-0007
-  status          String // Draft | Submitted | Approved | Rejected
+  status          String // Draft | Submitted | Approved | Rejected (an appeal takes a Rejected SPR back to Submitted, once)
   partNo          String
   description     String
   vendorId        String
@@ -179,6 +179,12 @@ model Spr {
   decidedBy       String?
   decisionRemarks String? // LONG TEXT
   evidenceJson    String? // LONG TEXT. Snapshot shown to the approver: stock, open orders, last price.
+  // One appeal per SPR (DECISIONS 71): the first rejection is kept here while the appeal waits; a second rejection is final.
+  firstRejectedBy       String?
+  firstRejectedAt       DateTime?
+  firstRejectionRemarks String? // LONG TEXT
+  appealedAt            DateTime?
+  appealReason          String? // LONG TEXT. The product manager's new reason; it must differ from the first one.
 
   @@index([status])
 }

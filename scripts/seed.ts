@@ -9,7 +9,7 @@ import { loadConfig } from "../src/adapters/config";
 import type { Db } from "../src/adapters/db";
 import { EMAIL_SETTINGS_PREFIX } from "../src/adapters/sesNotifier";
 import { pinDemoClock } from "../src/services/clockControl";
-import { buildDeps, CLOCK_OFFSET_SETTING } from "../src/services/deps";
+import { buildDeps, CLOCK_OFFSET_SETTING, DEMO_FOCUS_SETTING } from "../src/services/deps";
 import { generateSampleData } from "./sample-data/generate";
 import { DEMO_NOW } from "./sample-data/master";
 import { seedDemoScenario } from "./seed-scenario";
@@ -161,6 +161,8 @@ async function main(): Promise<void> {
 
     // 5. Pin the demo clock after the whole replay succeeds. Its durable offset also marks completion.
     await pinDemoClock(deps, demoNow);
+    // Remember which story the demo was reset for (the top bar hides demo tools that story does not use).
+    if (focus !== null) await db.appSetting.upsert({ where: { key: DEMO_FOCUS_SETTING }, create: { key: DEMO_FOCUS_SETTING, value: String(focus) }, update: { value: String(focus) } });
   } finally {
     await db.$disconnect();
   }

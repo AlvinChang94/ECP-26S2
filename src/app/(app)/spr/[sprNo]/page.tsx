@@ -10,13 +10,14 @@ import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { SprEvidencePanel, SprFacts, SprStatusBadge } from "@/components/spr/SprFacts";
 import { Timeline } from "@/components/Timeline";
+import { canAppeal } from "@/domain/spr/stateMachine";
 import { formatDateTime, hoursBetween } from "@/domain/time";
 import { listEntityTimeline } from "@/services/audit";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { listOutbox, notificationLabel } from "@/services/outbox";
 import { getSpr, listSprJobs, openLinkUntil, parseEvidence } from "@/services/spr";
-import { resendLinkAction, submitSprAction } from "../actions";
+import { appealSprAction, resendLinkAction, submitSprAction } from "../actions";
 
 const JOB_LABELS: Record<string, string> = {
   spr_reminder: "Reminder",
@@ -108,6 +109,26 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                   {spr.submittedAt ? `, ${Math.round(hoursBetween(spr.submittedAt, spr.decidedAt))} hours after submission` : ""}.
                 </p>
                 <p>Remarks: {spr.decisionRemarks ?? "(none)"}</p>
+                {/* One appeal per SPR (DECISIONS 71): after the first rejection the product manager may send it back once, with another reason. */}
+                {canAppeal(spr) ? (
+                  <form action={appealSprAction} className="stack" data-testid="appeal-form">
+                    <input type="hidden" name="sprNo" value={sprNo} />
+                    <div className="field">
+                      <label htmlFor="appealReason">Appeal with another reason (once only; a second rejection closes the case)</label>
+                      <textarea id="appealReason" name="appealReason" required minLength={3} disabled={!isProductManager} />
+                    </div>
+                    <div>
+                      <button className="btn btn-secondary btn-small" type="submit" disabled={!isProductManager}>
+                        Appeal
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
+                {spr.status === "Rejected" && spr.appealedAt ? (
+                  <div className="notice notice-info" data-testid="spr-case-closed">
+                    The appeal was rejected too, so this case is closed. Raise a new SPR if the stock is still needed.
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

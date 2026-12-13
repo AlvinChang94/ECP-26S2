@@ -6,7 +6,7 @@ import { FakeClock, OffsetClock } from "@/adapters/clock";
 import { listAuditLog, listEntityTimeline, recordAudit } from "@/services/audit";
 import { advanceDemoClock, pinDemoClock } from "@/services/clockControl";
 import { nextReference, setLastUsedNumber } from "@/services/counters";
-import { readClockOffsetMs } from "@/services/deps";
+import { DEMO_FOCUS_SETTING, readClockOffsetMs, readDemoFocusStory } from "@/services/deps";
 import { runDueJobs } from "@/services/jobs";
 import { listOutbox } from "@/services/outbox";
 import { createWorkspace, SAM, type TestWorkspace } from "../helpers/workspace";
@@ -117,6 +117,14 @@ describe("clock", () => {
     expect(await readClockOffsetMs(workspace.deps.db)).toBe(25 * 60 * 60 * 1000);
     const [event] = await listAuditLog(workspace.deps);
     expect(event.action).toBe("clock_changed");
+  });
+});
+
+describe("demo focus", () => {
+  it("remembers the user story the demo was reset for, and nothing after a full reset", async () => {
+    expect(await readDemoFocusStory(workspace.deps.db)).toBeNull();
+    await workspace.deps.db.appSetting.create({ data: { key: DEMO_FOCUS_SETTING, value: "3" } });
+    expect(await readDemoFocusStory(workspace.deps.db)).toBe(3);
   });
 });
 

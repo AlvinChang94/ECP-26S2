@@ -3,6 +3,7 @@
 // To extend: order-level actions (cancel, record delivery) live in poExport.ts and fulfilment.ts; the dashboard status is derived in src/domain/order.
 import type { DocumentRow, OrderRow, PoVersionRow } from "@/adapters/db";
 import type { Actor } from "@/domain/audit";
+import { DETACH_WORDS, type DetachCause } from "@/domain/documents";
 import { sameCompany } from "@/domain/po/partMatch";
 import { toCustomerPo } from "@/domain/po/types";
 import { recordAudit } from "./audit";
@@ -126,11 +127,11 @@ export async function attachPoDocument(
  * Undoes attachPoDocument when a person changes the document's type afterwards.
  * Only possible while nothing was exported from it.
  */
-export async function detachPoDocument(deps: Pick<Deps, "db" | "clock">, actor: Actor, document: DocumentRow): Promise<void> {
+export async function detachPoDocument(deps: Pick<Deps, "db" | "clock">, actor: Actor, document: DocumentRow, cause: DetachCause = "retyped"): Promise<void> {
   const version = await deps.db.poVersion.findUnique({ where: { documentId: document.id } });
   if (!version) return;
   if (version.status !== "draft") {
-    throw new UserError("This document already led to an export to Navision, so its type can no longer be changed.");
+    throw new UserError(`This document already led to an export to Navision, so ${DETACH_WORDS[cause].cannot}.`);
   }
   await deps.db.poVersion.update({ where: { id: version.id }, data: { status: "void" } });
   const previous = version.previousId ? await deps.db.poVersion.findUnique({ where: { id: version.previousId } }) : null;
@@ -141,7 +142,12 @@ export async function detachPoDocument(deps: Pick<Deps, "db" | "clock">, actor: 
   } else {
     await deps.db.order.update({
       where: { orderNo: version.orderNo },
-      data: { status: "cancelled", cancelledAt: deps.clock.now(), cancelledBy: actor.name, cancelReason: "The document was not a customer PO." },
+      data: {
+        status: "cancelled",
+        cancelledAt: deps.clock.now(),
+        cancelledBy: actor.name,
+        cancelReason: cause === "removed" ? "The customer PO it came from was removed." : "The document was not a customer PO.",
+      },
     });
   }
   await recordAudit(deps, {
@@ -150,7 +156,7 @@ export async function detachPoDocument(deps: Pick<Deps, "db" | "clock">, actor: 
     entityType: "order",
     entityId: version.orderNo,
     orderNo: version.orderNo,
-    summary: `${actor.name} changed the type of ${document.fileName}, so its PO draft for ${version.orderNo} was withdrawn.`,
+    summary: `${DETACH_WORDS[cause].because(actor.name, document.fileName)}, so its PO draft for ${version.orderNo} was withdrawn.`,
   });
 }
 

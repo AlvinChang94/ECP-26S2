@@ -8,7 +8,7 @@ import { NavLink } from "@/components/NavLink";
 import { type Area, canOpen } from "@/domain/access";
 import { ROLE_LABELS } from "@/domain/audit";
 import { formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
+import { getDeps, readDemoFocusStory } from "@/services/deps";
 import { advanceClockAction, runJobsAction } from "./actions";
 
 /** Each link names the area it belongs to; a persona sees only the links of the areas its role uses (src/domain/access.ts). */
@@ -44,6 +44,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const persona = await requirePersona();
   const deps = await getDeps();
   const usingOriginals = deps.config.dataPack === "spectra-originals";
+  // The Story 3 demo moves time with +1 h and +24 h (which run due jobs themselves), so "Run due jobs" is hidden after a Story 3 reset.
+  const showRunJobs = (await readDemoFocusStory(deps.db)) !== 3;
 
   return (
     <div className="shell">
@@ -91,11 +93,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                 </form>
               </>
             )}
-            <form action={runJobsAction} className="inline-form">
-              <button className="btn btn-secondary btn-small" type="submit" title="Run reminders and alerts that are due now">
-                Run due jobs
-              </button>
-            </form>
+            {showRunJobs ? (
+              <form action={runJobsAction} className="inline-form">
+                <button className="btn btn-secondary btn-small" type="submit" title="Run reminders and alerts that are due now">
+                  Run due jobs
+                </button>
+              </form>
+            ) : null}
           </div>
           <div className="row">
             <span>

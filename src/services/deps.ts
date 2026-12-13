@@ -98,6 +98,15 @@ function longLived(): LongLived {
 
 export const CLOCK_OFFSET_SETTING = "clockOffsetMs";
 export const SPECTRA_ORIGINALS_SETTING = "spectraOriginals";
+/** Set by `npm run seed -- --focus=N` (and `aws:reset-demo -- story3`): the user story the demo was reset for. A full reset clears it. */
+export const DEMO_FOCUS_SETTING = "demoFocusStory";
+
+/** The user story the demo was last reset for, or null after a full reset. Pages use it to hide demo tools a story does not use. */
+export async function readDemoFocusStory(db: Db): Promise<number | null> {
+  const setting = await db.appSetting.findUnique({ where: { key: DEMO_FOCUS_SETTING } });
+  const story = setting ? Number.parseInt(setting.value, 10) : Number.NaN;
+  return Number.isInteger(story) ? story : null;
+}
 
 /** The demo clock is real time plus an offset stored in the database (set by the seed, moved by the demo buttons). */
 export async function readClockOffsetMs(db: Db): Promise<number> {

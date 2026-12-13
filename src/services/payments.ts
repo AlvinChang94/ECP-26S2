@@ -4,7 +4,7 @@
 import { z } from "zod";
 import type { DocumentRow, OrderRow, OutboxMessageRow, PaymentProofRow } from "@/adapters/db";
 import type { Actor } from "@/domain/audit";
-import type { ExtractedField } from "@/domain/documents";
+import { DETACH_WORDS, type DetachCause, type ExtractedField } from "@/domain/documents";
 import type { FieldEdit, FieldValues } from "@/domain/fields";
 import { attachDecisions, type FlagWithDecision, unresolvedBlocking, validateDecisionInput } from "@/domain/flags";
 import { displayMoney, formatMoney, parseMoney, sumMoney } from "@/domain/money";
@@ -127,11 +127,11 @@ export async function registerProof(deps: Pick<Deps, "db" | "clock">, actor: Act
 }
 
 /** Undoes registerProof when a person changes the document's type. Not possible once the order was confirmed paid. */
-export async function detachProof(deps: Pick<Deps, "db">, _actor: Actor, document: DocumentRow): Promise<void> {
+export async function detachProof(deps: Pick<Deps, "db">, _actor: Actor, document: DocumentRow, cause: DetachCause = "retyped"): Promise<void> {
   const proof = await deps.db.paymentProof.findUnique({ where: { documentId: document.id } });
   if (!proof) return;
   const order = proof.orderNo ? await deps.db.order.findUnique({ where: { orderNo: proof.orderNo } }) : null;
-  requireThat(!order?.paymentConfirmedAt, "This proof belongs to an order that Finance already confirmed as paid, so its type can no longer be changed.");
+  requireThat(!order?.paymentConfirmedAt, `This proof belongs to an order that Finance already confirmed as paid, so ${DETACH_WORDS[cause].cannot}.`);
   await deps.db.paymentProof.delete({ where: { id: proof.id } });
 }
 

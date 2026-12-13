@@ -1,4 +1,4 @@
-// What: server actions of the Inbox and document pages: import waiting messages and confirm a document's type.
+// What: server actions of the Inbox and document pages: import waiting messages, confirm a document's type, remove a document.
 // Who calls it: the forms on /inbox and /documents/[id].
 // To extend: keep actions thin: read the form, call one service inside runAction(), nothing else.
 "use server";
@@ -6,7 +6,7 @@
 import { formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
-import { confirmDocumentType, importAllInbox, importInboxMessage, parseDocumentType, pathForRoute } from "@/services/intake";
+import { confirmDocumentType, importAllInbox, importInboxMessage, parseDocumentType, pathForRoute, removeDocument } from "@/services/intake";
 
 export async function importMessageAction(formData: FormData): Promise<void> {
   const persona = await requireArea("inbox");
@@ -50,5 +50,17 @@ export async function confirmTypeAction(formData: FormData): Promise<void> {
     const type = parseDocumentType(formText(formData, "type"));
     const route = await confirmDocumentType(await getDeps(), actorOf(persona), documentId, type);
     return { goTo: pathForRoute(documentId, route) };
+  });
+}
+
+/** Removes a document (a demo convenience: a wrong upload, or a scene to repeat). The service refuses what can no longer be undone. */
+export async function removeDocumentAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("inbox");
+  await runAction("/inbox", async () => {
+    const result = await removeDocument(await getDeps(), actorOf(persona), formText(formData, "documentId"));
+    return {
+      goTo: "/inbox",
+      notice: `${result.fileName} was removed${result.deletedOrderNo ? `, and with it ${result.deletedOrderNo}` : ""}. You can upload or import it again.`,
+    };
   });
 }

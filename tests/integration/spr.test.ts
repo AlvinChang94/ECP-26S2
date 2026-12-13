@@ -8,7 +8,7 @@ import { loadConfig } from "@/adapters/config";
 import { buildDeps } from "@/services/deps";
 import { runDueJobs } from "@/services/jobs";
 import { listOutbox } from "@/services/outbox";
-import { createSpr, decideSpr, getSpr, latestApprovalTokenFromOutbox, listSprJobs, listSuggestedSprs, lookupPart, openApprovalLink, parseEvidence, resendApprovalLink, submitSpr } from "@/services/spr";
+import { appealSpr, createSpr, decideSpr, getSpr, latestApprovalTokenFromOutbox, listSprJobs, listSuggestedSprs, lookupPart, openApprovalLink, parseEvidence, resendApprovalLink, submitSpr } from "@/services/spr";
 import { captureCustomerPo } from "../helpers/flows";
 import { createWorkspace, PRIYA, PROJECT_ROOT, SAM, type TestWorkspace } from "../helpers/workspace";
 
@@ -230,6 +230,73 @@ describe("deciding through the link", () => {
     const second = await latestApprovalTokenFromOutbox(workspace.deps, sprNo);
     expect(second).not.toBe(first);
     expect((await openApprovalLink(workspace.deps, second as string)).state).toBe("open");
+  });
+});
+
+describe("one appeal after a rejection", () => {
+  async function rejected(): Promise<string> {
+    const sprNo = await submitted();
+    await decideSpr(workspace.deps, (await latestApprovalTokenFromOutbox(workspace.deps, sprNo)) as string, { decision: "reject", remarks: "Too much stock already" });
+    return sprNo;
+  }
+
+  it("tells the product manager after the first rejection that one appeal is possible", async () => {
+    const sprNo = await rejected();
+    const [decision] = await listOutbox(workspace.deps, { entityType: "spr", entityId: sprNo });
+    expect(decision).toMatchObject({ type: "spr_decision", toName: "Priya Nair" });
+    expect(decision.body).toContain("you can appeal once");
+  });
+
+  it("sends the SPR back for a decision with the first rejection and the new reason, and restarts the reminders", async () => {
+    const sprNo = await rejected();
+    workspace.clock.advanceHours(2);
+    await appealSpr(workspace.deps, PRIYA, sprNo, "The customer confirmed a second order for March");
+
+    const spr = await getSpr(workspace.deps, sprNo);
+    expect(spr).toMatchObject({
+      status: "Submitted",
+      assignedTo: "Janet",
+      decidedAt: null,
+      firstRejectedBy: "Janet",
+      firstRejectionRemarks: "Too much stock already",
+      appealReason: "The customer confirmed a second order for March",
+      reason: "Short on an open order", // the first reason is kept as it was
+    });
+    expect(spr.submittedAt?.toISOString()).toBe(workspace.clock.now().toISOString());
+
+    const [request] = await listOutbox(workspace.deps, { entityType: "spr", entityId: sprNo });
+    expect(request).toMatchObject({ type: "spr_approval_request", toName: "Janet" });
+    expect(request.subject).toContain("appeal");
+    expect(request.body).toContain("Janet rejected it first, with the remarks: Too much stock already");
+    expect(request.body).toContain("Reason for the appeal: The customer confirmed a second order for March");
+
+    // A new ladder from the appeal; the reminders of the first round were cancelled by the decision.
+    const pending = (await listSprJobs(workspace.deps, sprNo)).filter((job) => job.status === "pending");
+    expect(pending.map((job) => job.dueAt.toISOString())).toEqual([24, 48, 72, 96, 144].map((hours) => new Date(workspace.clock.now().getTime() + hours * 3_600_000).toISOString()));
+
+    // The appeal's reminders are sent even though the first round used the same hours.
+    workspace.clock.advanceHours(24);
+    await runDueJobs(workspace.deps);
+    expect((await listOutbox(workspace.deps, { entityType: "spr", entityId: sprNo }))[0]).toMatchObject({ type: "spr_reminder", toName: "Janet" });
+  });
+
+  it("closes the case when the appeal is rejected too: no second appeal", async () => {
+    const sprNo = await rejected();
+    await appealSpr(workspace.deps, PRIYA, sprNo, "The customer confirmed a second order for March");
+    const spr = await decideSpr(workspace.deps, (await latestApprovalTokenFromOutbox(workspace.deps, sprNo)) as string, { decision: "reject", remarks: "Still no" });
+    expect(spr).toMatchObject({ status: "Rejected", decisionRemarks: "Still no", firstRejectionRemarks: "Too much stock already" });
+
+    const [decision] = await listOutbox(workspace.deps, { entityType: "spr", entityId: sprNo });
+    expect(decision.body).toContain("the case is closed");
+    await expect(appealSpr(workspace.deps, PRIYA, sprNo, "One more try with new facts")).rejects.toThrow(/case is closed/);
+  });
+
+  it("needs another reason, from a product manager, and only for a rejected SPR", async () => {
+    const sprNo = await rejected();
+    await expect(appealSpr(workspace.deps, PRIYA, sprNo, "short on an open order")).rejects.toThrow(/another reason/);
+    await expect(appealSpr(workspace.deps, SAM, sprNo, "New facts")).rejects.toThrow(/Only a product manager/);
+    await expect(appealSpr(workspace.deps, PRIYA, await submitted(), "New facts")).rejects.toThrow(/Only a Rejected SPR/);
+    expect((await getSpr(workspace.deps, sprNo)).status).toBe("Rejected");
   });
 });
 

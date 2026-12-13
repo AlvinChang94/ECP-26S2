@@ -1,4 +1,4 @@
-// What: story 3. Create an SPR from a part number, send it for approval by a signed link, remind, hand over to the stand-in, record the decision.
+// What: story 3. Create an SPR from a part number, send it for approval by a signed link, remind, hand over to the stand-in, record the decision, one appeal.
 // Who calls it: the SPR pages and actions, the public approval page, runDueJobs (reminders), the seed and the KPI replay.
 // To extend: the rules (states, schedule, who decides) are in src/domain/spr. This file stores things and sends messages.
 import { randomUUID } from "node:crypto";
@@ -11,7 +11,7 @@ import type { NavItem, NavVendor, StaffDirectory, StaffMember } from "@/domain/n
 import { buildSprApprovalRequest, buildSprDecision, buildSprEscalation, buildSprLapsed, buildSprReminder, type SprMessageData } from "@/domain/notifications";
 import { toCustomerPo } from "@/domain/po/types";
 import { createApprovalToken, verifyApprovalToken } from "@/domain/spr/approvalLink";
-import { chooseAssignee, nextSprStatus, planReminders, type ReminderStep, type SprStatus, validateSprDraft } from "@/domain/spr/stateMachine";
+import { chooseAssignee, nextSprStatus, planReminders, type ReminderStep, type SprStatus, validateAppealReason, validateSprDraft } from "@/domain/spr/stateMachine";
 import { type DemandLine, type SprSuggestion, suggestSprs } from "@/domain/spr/suggestions";
 import { addHours, formatDateTime, hoursBetween } from "@/domain/time";
 import { recordAudit } from "./audit";
@@ -233,7 +233,25 @@ async function messageData(deps: Pick<Deps, "db" | "clock" | "config">, spr: Spr
     stockQty: evidence?.stockQty ?? null,
     approvalUrl: link.url,
     linkExpiresAt: link.expiresAt,
+    appeal: spr.appealedAt && spr.appealReason ? { rejectedBy: spr.firstRejectedBy ?? "The approver", remarks: spr.firstRejectionRemarks, reason: spr.appealReason } : null,
   };
+}
+
+/** Plans the reminder ladder (src/domain/spr/stateMachine.ts) from `from`: on submission, and again on an appeal. */
+async function scheduleLadder(deps: Pick<Deps, "db">, sprNo: string, from: Date): Promise<void> {
+  for (const step of planReminders(from)) {
+    await deps.db.scheduledJob.create({
+      data: {
+        type: JOB_TYPES[step.kind],
+        dueAt: step.dueAt,
+        status: "pending",
+        entityType: "spr",
+        entityId: sprNo,
+        payloadJson: JSON.stringify({ afterHours: step.afterHours }),
+        createdAt: from,
+      },
+    });
+  }
 }
 
 /** Draft to Submitted: decide who must approve, send them a signed link, and schedule the reminders. */
@@ -252,19 +270,7 @@ export async function submitSpr(deps: Deps, actor: Actor, sprNo: string): Promis
     data: { status: transition.status, submittedAt: now, assignedTo: assignment.assignee.name, routingNote: assignment.note, evidenceJson: JSON.stringify(evidence) },
   });
 
-  for (const step of planReminders(now)) {
-    await deps.db.scheduledJob.create({
-      data: {
-        type: JOB_TYPES[step.kind],
-        dueAt: step.dueAt,
-        status: "pending",
-        entityType: "spr",
-        entityId: sprNo,
-        payloadJson: JSON.stringify({ afterHours: step.afterHours }),
-        createdAt: now,
-      },
-    });
-  }
+  await scheduleLadder(deps, sprNo, now);
   await deps.notifier.send(buildSprApprovalRequest(assignment.assignee, await messageData(deps, spr, assignment.assignee), assignment.note));
   await recordAudit(deps, {
     actor,
@@ -274,6 +280,59 @@ export async function submitSpr(deps: Deps, actor: Actor, sprNo: string): Promis
     orderNo: spr.sourceOrderNo,
     summary: `${actor.name} submitted ${sprNo}. An approval link went to ${assignment.assignee.name}${assignment.toStandIn ? " (stand-in)" : ""}; reminders at 24 and 48 hours, the hand-over to the stand-in at 72, one more reminder at 96, and a check at 144 hours that tells the requester if every link has expired.`,
     reason: assignment.note,
+  });
+}
+
+/**
+ * Rejected to Submitted, once (DECISIONS 71): the product manager appeals with another reason. The first rejection is kept
+ * on the SPR and shown to the approver; the reminder ladder starts again from now; whoever must decide gets a new link.
+ * A second rejection is final: the case is closed and a new SPR has to be raised.
+ */
+export async function appealSpr(deps: Deps, actor: Actor, sprNo: string, appealReason: string): Promise<void> {
+  requireProductManager(actor);
+  const rejected = await getSpr(deps, sprNo);
+  const transition = nextSprStatus(rejected.status as SprStatus, "appeal", { alreadyAppealed: rejected.appealedAt !== null });
+  if (!transition.ok) throw new UserError(transition.error);
+  const problem = validateAppealReason(appealReason, rejected.reason);
+  if (problem) throw new UserError(problem);
+
+  const now = deps.clock.now();
+  const directory = await deps.navision.getStaffDirectory();
+  const assignment = chooseAssignee(directory, now, { approverAway: await isApproverAway(deps) });
+  // Stock and open orders may have changed since the first decision, so the approver sees fresh evidence.
+  const evidence = await buildEvidence(deps, rejected);
+  const spr = await deps.db.spr.update({
+    where: { sprNo },
+    data: {
+      status: transition.status,
+      firstRejectedBy: rejected.decidedBy,
+      firstRejectedAt: rejected.decidedAt,
+      firstRejectionRemarks: rejected.decisionRemarks,
+      appealedAt: now,
+      appealReason: appealReason.trim(),
+      // The appeal is a new round: waiting time, reminders and the hand-over to the stand-in count from now.
+      submittedAt: now,
+      decidedAt: null,
+      decidedBy: null,
+      decisionRemarks: null,
+      escalatedAt: null,
+      assignedTo: assignment.assignee.name,
+      routingNote: assignment.note,
+      evidenceJson: JSON.stringify(evidence),
+    },
+  });
+  await scheduleLadder(deps, sprNo, now);
+  await deps.notifier.send(buildSprApprovalRequest(assignment.assignee, await messageData(deps, spr, assignment.assignee), assignment.note));
+  await recordAudit(deps, {
+    actor,
+    action: "spr_appealed",
+    entityType: "spr",
+    entityId: sprNo,
+    orderNo: spr.sourceOrderNo,
+    oldValue: rejected.reason,
+    newValue: spr.appealReason,
+    reason: spr.appealReason,
+    summary: `${actor.name} appealed ${sprNo} after ${rejected.decidedBy ?? "the approver"} rejected it. A new approval link went to ${assignment.assignee.name}${assignment.toStandIn ? " (stand-in)" : ""}; the reminders start again. A second rejection closes the case.`,
   });
 }
 
@@ -527,6 +586,7 @@ export async function decideSpr(deps: Deps, token: string, input: { decision: "a
         decision: transition.status === "Approved" ? "Approved" : "Rejected",
         decidedBy: view.recipient,
         remarks: remarks || null,
+        canAppeal: spr.appealedAt === null,
       }),
     );
   }
@@ -537,7 +597,9 @@ export async function decideSpr(deps: Deps, token: string, input: { decision: "a
     entityId: spr.sprNo,
     orderNo: spr.sourceOrderNo,
     reason: remarks || null,
-    summary: `${view.recipient} ${transition.status.toLowerCase()} ${spr.sprNo} (${spr.quantity} x ${spr.partNo}) through the approval link. Pending reminders were cancelled.`,
+    summary:
+      `${view.recipient} ${transition.status.toLowerCase()} ${spr.appealedAt ? "the appeal of " : ""}${spr.sprNo} (${spr.quantity} x ${spr.partNo}) through the approval link. Pending reminders were cancelled.` +
+      (transition.status === "Rejected" ? (spr.appealedAt ? " The case is closed." : " The product manager may appeal once.") : ""),
   });
   return spr;
 }

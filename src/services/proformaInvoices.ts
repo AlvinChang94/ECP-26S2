@@ -3,6 +3,7 @@
 // To extend: matching is by the customer's PO number or the SO number. A customer who ordered by email has no PO document, so the PI starts the order.
 import type { DocumentRow, OrderRow } from "@/adapters/db";
 import type { Actor } from "@/domain/audit";
+import { DETACH_WORDS, type DetachCause } from "@/domain/documents";
 import { displayMoney, formatMoney, parseMoney } from "@/domain/money";
 import { normalizeReference } from "@/domain/payment/matching";
 import { sameCompany } from "@/domain/po/partMatch";
@@ -75,23 +76,25 @@ export async function attachProformaInvoice(deps: Pick<Deps, "db" | "clock" | "n
   // Ordered by email: the PI is the first document of the order. Navision already has it, so it counts as exported.
   const customer = customerName ? await deps.navision.getCustomerByName(customerName) : null;
   const navisionOrder = (await deps.navision.listOpenOrders()).find((order) => normalizeReference(order.orderNo) === normalizeReference(piNumber));
-  await deps.db.order.create({
-    data: {
-      orderNo: piNumber,
-      poNumber,
-      customerName: customer?.name ?? customerName,
-      customerNo: customer?.customerNo ?? null,
-      status: "open",
-      receivedAt: document.receivedAt,
-      exportedAt: issuedAt,
-      promisedShipDate: navisionOrder?.promisedShipDate ?? null,
-      paymentTerms: customer?.paymentTerms ?? "advance",
-      currency: values.currency ?? customer?.currency ?? null,
-      totalAmount,
-      piNumber,
-      piIssuedAt: issuedAt,
-      createdAt: now,
-    },
+  const fields = {
+    poNumber,
+    customerName: customer?.name ?? customerName,
+    customerNo: customer?.customerNo ?? null,
+    status: "open",
+    receivedAt: document.receivedAt,
+    exportedAt: issuedAt,
+    promisedShipDate: navisionOrder?.promisedShipDate ?? null,
+    paymentTerms: customer?.paymentTerms ?? "advance",
+    currency: values.currency ?? customer?.currency ?? null,
+    totalAmount,
+    piNumber,
+    piIssuedAt: issuedAt,
+  };
+  // The order number is the PI number. An order withdrawn earlier from this same PI (its type was changed) is opened again.
+  await deps.db.order.upsert({
+    where: { orderNo: piNumber },
+    create: { orderNo: piNumber, ...fields, createdAt: now },
+    update: { ...fields, cancelledAt: null, cancelledBy: null, cancelReason: null },
   });
   await recordAudit(deps, {
     actor,
@@ -105,13 +108,18 @@ export async function attachProformaInvoice(deps: Pick<Deps, "db" | "clock" | "n
 }
 
 /** Undoes attachProformaInvoice when a person changes the document's type: an order that started from this PI is cancelled if nothing happened to it yet. */
-export async function detachProformaInvoice(deps: Pick<Deps, "db" | "clock">, actor: Actor, document: DocumentRow): Promise<void> {
+export async function detachProformaInvoice(deps: Pick<Deps, "db" | "clock">, actor: Actor, document: DocumentRow, cause: DetachCause = "retyped"): Promise<void> {
   if (!document.routedId) return;
   const order = await deps.db.order.findUnique({ where: { orderNo: document.routedId } });
   if (!order || order.currentPoVersionId || order.paymentConfirmedAt || order.status !== "open") return;
   await deps.db.order.update({
     where: { orderNo: order.orderNo },
-    data: { status: "cancelled", cancelledAt: deps.clock.now(), cancelledBy: actor.name, cancelReason: "The proforma invoice it came from was given another document type." },
+    data: {
+      status: "cancelled",
+      cancelledAt: deps.clock.now(),
+      cancelledBy: actor.name,
+      cancelReason: cause === "removed" ? "The proforma invoice it came from was removed." : "The proforma invoice it came from was given another document type.",
+    },
   });
   await recordAudit(deps, {
     actor,
@@ -119,6 +127,6 @@ export async function detachProformaInvoice(deps: Pick<Deps, "db" | "clock">, ac
     entityType: "order",
     entityId: order.orderNo,
     orderNo: order.orderNo,
-    summary: `${order.orderNo} was withdrawn because ${actor.name} changed the type of ${document.fileName}.`,
+    summary: `${order.orderNo} was withdrawn because ${DETACH_WORDS[cause].because(actor.name, document.fileName)}.`,
   });
 }

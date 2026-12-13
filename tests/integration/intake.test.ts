@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listEntityTimeline } from "@/services/audit";
 import { loadDocument } from "@/services/documents";
 import { UserError } from "@/services/errors";
-import { confirmDocumentType, importAllInbox, ingestDocument, listInbox } from "@/services/intake";
+import { confirmDocumentType, importAllInbox, ingestDocument, listInbox, removeDocument } from "@/services/intake";
 import { loadPoReview } from "@/services/poReview";
+import { captureCustomerPo, exportedOrder } from "../helpers/flows";
 import { createWorkspace, DATA_DIR, readDataFile, SAM, type TestWorkspace } from "../helpers/workspace";
 
 let workspace: TestWorkspace;
@@ -174,5 +175,54 @@ describe("Inbox (simulated email and WhatsApp)", () => {
       ["pop-exact.pdf", "whatsapp", "proof_of_payment", "detected"],
     ]);
     expect(documents[1].receivedAt.toISOString()).toBe("2026-11-16T00:30:00.000Z");
+  });
+});
+
+describe("removing a document (a demo convenience)", () => {
+  /** A PDF confirmed as Spectra's proforma invoice, with its values typed (as for a scan), so the PI starts an order. */
+  async function proformaOrder(): Promise<string> {
+    const { documentId } = await upload("po-clean-a.pdf");
+    await confirmDocumentType(workspace.deps, SAM, documentId, "proforma_invoice", { typedValues: { piNumber: "SO-TEST-1", customerName: "Lanka Tech Pte Ltd", totalAmount: "100.00" } });
+    return documentId;
+  }
+
+  it("removes a document whose type was never confirmed, and records who removed it", async () => {
+    const { documentId } = await upload("po-clean-a.pdf");
+    expect(await removeDocument(workspace.deps, SAM, documentId)).toEqual({ fileName: "po-clean-a.pdf", deletedOrderNo: null });
+    expect(await workspace.deps.db.document.count()).toBe(0);
+    const removal = await workspace.deps.db.auditEvent.findFirst({ where: { action: "document_removed", entityId: documentId } });
+    expect(removal).toMatchObject({ actorName: "Sam Tan", summary: "Sam Tan removed po-clean-a.pdf." });
+  });
+
+  it("removes a customer PO draft together with the order that existed only because of it", async () => {
+    const { orderNo, documentId } = await captureCustomerPo(workspace.deps, "golden/files/po-clean-a.pdf");
+    expect(await removeDocument(workspace.deps, SAM, documentId)).toMatchObject({ deletedOrderNo: orderNo });
+    expect(await workspace.deps.db.order.count()).toBe(0);
+    expect(await workspace.deps.db.poVersion.count()).toBe(0);
+  });
+
+  it("refuses a PO that already led to an export to Navision", async () => {
+    const orderNo = await exportedOrder(workspace.deps);
+    const version = await workspace.deps.db.poVersion.findFirstOrThrow({ where: { orderNo } });
+    await expect(removeDocument(workspace.deps, SAM, version.documentId)).rejects.toThrow(/export to Navision, so it can no longer be removed/);
+    expect(await workspace.deps.db.document.count()).toBe(1);
+  });
+
+  it("removes a proforma invoice and the order it started, so the same PI can be taken in again", async () => {
+    const documentId = await proformaOrder();
+    expect(await workspace.deps.db.order.findUnique({ where: { orderNo: "SO-TEST-1" } })).toMatchObject({ status: "open" });
+    expect(await removeDocument(workspace.deps, SAM, documentId)).toMatchObject({ deletedOrderNo: "SO-TEST-1" });
+    expect(await workspace.deps.db.order.count()).toBe(0);
+
+    await proformaOrder();
+    expect(await workspace.deps.db.order.findUnique({ where: { orderNo: "SO-TEST-1" } })).toMatchObject({ status: "open" });
+  });
+
+  it("opens the order again when a proforma invoice's type is changed and changed back", async () => {
+    const documentId = await proformaOrder();
+    await confirmDocumentType(workspace.deps, SAM, documentId, "vendor_po");
+    expect(await workspace.deps.db.order.findUnique({ where: { orderNo: "SO-TEST-1" } })).toMatchObject({ status: "cancelled" });
+    await confirmDocumentType(workspace.deps, SAM, documentId, "proforma_invoice", { typedValues: { piNumber: "SO-TEST-1", totalAmount: "100.00" } });
+    expect(await workspace.deps.db.order.findUnique({ where: { orderNo: "SO-TEST-1" } })).toMatchObject({ status: "open", cancelReason: null });
   });
 });

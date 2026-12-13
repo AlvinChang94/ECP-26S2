@@ -4,7 +4,7 @@
 import type { DocumentRow } from "@/adapters/db";
 import type { InboxMessage } from "@/adapters/inbox";
 import type { Actor } from "@/domain/audit";
-import { DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, type RouteKind } from "@/domain/documents";
+import { type DetachCause, DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, type RouteKind } from "@/domain/documents";
 import { READ_WITH_TEXTRACT, pdfHasText } from "@/adapters/extractor/scanFallback";
 import { fieldLabel, findFieldSpec, normalizeInput } from "@/domain/fields";
 import { sha256OfBytes } from "@/domain/hash";
@@ -152,7 +152,7 @@ type Routed = { routedId: string | null; path: string | null };
 
 type Router = {
   attach(deps: Deps, actor: Actor, document: DocumentRow): Promise<Routed>;
-  detach(deps: Deps, actor: Actor, document: DocumentRow): Promise<void>;
+  detach(deps: Deps, actor: Actor, document: DocumentRow, cause: DetachCause): Promise<void>;
 };
 
 /** Document types whose workflow is not built yet are filed: stored, shown, and nothing else. */
@@ -222,7 +222,7 @@ export async function confirmDocumentType(
   // Changing an already confirmed type: first take the document back from wherever it was routed.
   const previousType = document.typeStatus === "confirmed" ? document.confirmedType : null;
   if (previousType && document.routedKind) {
-    await ROUTERS[document.routedKind as RouteKind].detach(deps, actor, document);
+    await ROUTERS[document.routedKind as RouteKind].detach(deps, actor, document, "retyped");
   }
 
   // The stored fields were read for one type. A different type means reading the PDF again for that type.
@@ -295,6 +295,49 @@ async function recordTypedValues(deps: Deps, actor: Actor, document: DocumentRow
   const referenceKey = spec.referenceField;
   const typedReference = referenceKey ? normalizeInput(typed[referenceKey]) : null;
   return typedReference ? deps.db.document.update({ where: { id: document.id }, data: { reference: typedReference } }) : document;
+}
+
+/**
+ * Removes a document from OrderFlow, as if it had never arrived (a demo convenience: a wrong upload, or a scene to repeat).
+ * It is first taken back from wherever it was routed, by the same steps as a type change, so the same limits apply: a
+ * document that led to a Navision export or to a payment Finance confirmed cannot be removed. An order that existed only
+ * because of this document is deleted with it. The audit log keeps every earlier event and records the removal.
+ * The PDF bytes stay in the file store (another document may have the same bytes); an Inbox message shows as waiting again.
+ */
+export async function removeDocument(deps: Deps, actor: Actor, documentId: string): Promise<{ fileName: string; deletedOrderNo: string | null }> {
+  const document = await getDocument(deps, documentId);
+  // The PO version (story 1) or the PI number (story 3) tell which order, if any, this document belongs to.
+  const version = await deps.db.poVersion.findUnique({ where: { documentId } });
+  const orderNo = version?.orderNo ?? (document.routedKind === "proforma" ? document.routedId : null);
+  const orderBefore = orderNo ? await deps.db.order.findUnique({ where: { orderNo } }) : null;
+
+  if (document.typeStatus === "confirmed" && document.routedKind) {
+    await ROUTERS[document.routedKind as RouteKind].detach(deps, actor, document, "removed");
+  }
+  if (version) await deps.db.poVersion.delete({ where: { id: version.id } });
+  await deps.db.flagDecision.deleteMany({ where: { entityType: "document", entityId: documentId } });
+  await deps.db.document.delete({ where: { id: documentId } });
+
+  // Delete the order only if this removal is what withdrew it and no other PO version is left on it.
+  let deletedOrderNo: string | null = null;
+  if (orderNo && orderBefore?.status === "open") {
+    const orderAfter = await deps.db.order.findUnique({ where: { orderNo } });
+    const versionsLeft = await deps.db.poVersion.count({ where: { orderNo } });
+    if (orderAfter?.status === "cancelled" && versionsLeft === 0) {
+      await deps.db.order.delete({ where: { orderNo } });
+      deletedOrderNo = orderNo;
+    }
+  }
+
+  await recordAudit(deps, {
+    actor,
+    action: "document_removed",
+    entityType: "document",
+    entityId: documentId,
+    orderNo,
+    summary: `${actor.name} removed ${document.fileName}` + (deletedOrderNo ? `, and with it ${deletedOrderNo}, which existed only because of this document.` : "."),
+  });
+  return { fileName: document.fileName, deletedOrderNo };
 }
 
 /** True when the reader found no value at all in a PDF (so far: a PDF of an unknown type is only read once its type is chosen). */

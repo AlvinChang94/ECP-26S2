@@ -4,7 +4,19 @@
 import { describe, expect, it } from "vitest";
 import type { StaffDirectory } from "../navision";
 import { createApprovalToken, verifyApprovalToken } from "./approvalLink";
-import { chooseAssignee, isFinal, leaveCovering, nextSprStatus, planReminders, REMINDER_SCHEDULE, type SprEvent, type SprStatus, validateSprDraft } from "./stateMachine";
+import {
+  canAppeal,
+  chooseAssignee,
+  isFinal,
+  leaveCovering,
+  nextSprStatus,
+  planReminders,
+  REMINDER_SCHEDULE,
+  type SprEvent,
+  type SprStatus,
+  validateAppealReason,
+  validateSprDraft,
+} from "./stateMachine";
 import { suggestSprs } from "./suggestions";
 
 describe("SPR state machine", () => {
@@ -12,6 +24,7 @@ describe("SPR state machine", () => {
     ["Draft", "submit", "Submitted"],
     ["Submitted", "approve", "Approved"],
     ["Submitted", "reject", "Rejected"],
+    ["Rejected", "appeal", "Submitted"],
     // Everything else is refused:
     ["Draft", "approve", null],
     ["Draft", "reject", null],
@@ -22,6 +35,9 @@ describe("SPR state machine", () => {
     ["Rejected", "submit", null],
     ["Rejected", "approve", null],
     ["Rejected", "reject", null],
+    ["Draft", "appeal", null],
+    ["Submitted", "appeal", null],
+    ["Approved", "appeal", null],
   ];
 
   it.each(cases)("%s + %s -> %s", (from, event, to) => {
@@ -34,8 +50,24 @@ describe("SPR state machine", () => {
     }
   });
 
-  it("treats Approved and Rejected as final", () => {
-    expect(["Draft", "Submitted", "Approved", "Rejected"].map((status) => isFinal(status as SprStatus))).toEqual([false, false, true, true]);
+  it("treats Approved as final, and Rejected only once its one appeal is used", () => {
+    expect(["Draft", "Submitted", "Approved", "Rejected"].map((status) => isFinal(status as SprStatus))).toEqual([false, false, true, false]);
+    expect(isFinal("Rejected", { alreadyAppealed: true })).toBe(true);
+  });
+
+  it("allows one appeal: a second one is refused and the case is closed", () => {
+    const second = nextSprStatus("Rejected", "appeal", { alreadyAppealed: true });
+    expect(second.ok).toBe(false);
+    if (!second.ok) expect(second.error).toMatch(/case is closed.*new SPR/);
+    expect(canAppeal({ status: "Rejected", appealedAt: null })).toBe(true);
+    expect(canAppeal({ status: "Rejected", appealedAt: new Date("2026-11-20T02:00:00Z") })).toBe(false);
+    expect(canAppeal({ status: "Approved", appealedAt: null })).toBe(false);
+  });
+
+  it("needs another reason for an appeal, not the first one again", () => {
+    expect(validateAppealReason("", "Short on an open order")).toMatch(/reason for the appeal/);
+    expect(validateAppealReason("  short ON an   open order ", "Short on an open order")).toMatch(/another reason/);
+    expect(validateAppealReason("The customer confirmed a second order for March", "Short on an open order")).toBeNull();
   });
 });
 

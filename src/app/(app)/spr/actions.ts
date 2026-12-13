@@ -1,4 +1,4 @@
-// What: server actions for SPRs: create (and optionally submit), submit a draft, send a new approval link.
+// What: server actions for SPRs: create (and optionally submit), submit a draft, send a new approval link, appeal a rejection once.
 // Who calls it: the forms on /spr/new and /spr/[sprNo].
 // To extend: approval itself does not happen here; it comes through the signed link (src/app/approve/[token]).
 "use server";
@@ -6,7 +6,7 @@
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
-import { createSpr, resendApprovalLink, setApproverAway, submitSpr } from "@/services/spr";
+import { appealSpr, createSpr, resendApprovalLink, setApproverAway, submitSpr } from "@/services/spr";
 
 export async function createSprAction(formData: FormData): Promise<void> {
   const persona = await requireArea("spr");
@@ -42,6 +42,16 @@ export async function resendLinkAction(formData: FormData): Promise<void> {
   await runAction(`/spr/${sprNo}`, async () => {
     await resendApprovalLink(await getDeps(), actorOf(persona), sprNo);
     return { notice: "A new approval link was written to the Outbox." };
+  });
+}
+
+/** The product manager appeals a rejected SPR once, with another reason. A second rejection closes the case. */
+export async function appealSprAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("spr");
+  const sprNo = formText(formData, "sprNo");
+  await runAction(`/spr/${sprNo}`, async () => {
+    await appealSpr(await getDeps(), actorOf(persona), sprNo, formText(formData, "appealReason"));
+    return { notice: `${sprNo} was appealed. The new approval link is in the Outbox.` };
   });
 }
 

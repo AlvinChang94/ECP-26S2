@@ -62,10 +62,28 @@ export type SprMessageData = {
   stockQty: number | null;
   approvalUrl: string;
   linkExpiresAt: Date;
+  /** Set while an appeal waits: the first rejection and the product manager's new reason. Null on a first submission. */
+  appeal: { rejectedBy: string; remarks: string | null; reason: string } | null;
 };
+
+/** Reminder keys carry the round, so the reminders of an appeal are not mistaken for those of the first submission. */
+function round(data: SprMessageData): string {
+  return data.appeal ? ":appeal" : "";
+}
+
+function appealLines(data: SprMessageData): string[] {
+  if (!data.appeal) return [];
+  return [
+    `This is an appeal. ${data.appeal.rejectedBy} rejected it first, with the remarks: ${data.appeal.remarks ?? "(none)"}`,
+    `Reason for the appeal: ${data.appeal.reason}`,
+    "If it is rejected again, the case is closed.",
+    "",
+  ];
+}
 
 function sprFacts(data: SprMessageData): string {
   return [
+    ...appealLines(data),
     `SPR: ${data.sprNo}`,
     `Part: ${data.partNo} (${data.description})`,
     `Vendor: ${data.vendorName}`,
@@ -86,8 +104,8 @@ export function buildSprApprovalRequest(recipient: Recipient, data: SprMessageDa
     type: "spr_approval_request",
     channel: "email",
     ...to(recipient),
-    subject: `${data.sprNo}: approval needed for ${data.quantity} x ${data.partNo}`,
-    body: `Hello ${recipient.name},\n\n${intro}An SPR is waiting for your decision.\n\n${sprFacts(data)}`,
+    subject: data.appeal ? `${data.sprNo} appeal: decision needed again for ${data.quantity} x ${data.partNo}` : `${data.sprNo}: approval needed for ${data.quantity} x ${data.partNo}`,
+    body: `Hello ${recipient.name},\n\n${intro}${data.appeal ? "An appealed SPR is waiting for your decision." : "An SPR is waiting for your decision."}\n\n${sprFacts(data)}`,
     entityType: "spr",
     entityId: data.sprNo,
   };
@@ -102,7 +120,7 @@ export function buildSprReminder(recipient: Recipient, data: SprMessageData, hou
     body: `Hello ${recipient.name},\n\n${data.sprNo} was submitted ${hoursWaiting} hours ago and still needs a decision.\n\n${sprFacts(data)}`,
     entityType: "spr",
     entityId: data.sprNo,
-    dedupeKey: `spr-reminder:${data.sprNo}:${hoursWaiting}h`,
+    dedupeKey: `spr-reminder:${data.sprNo}${round(data)}:${hoursWaiting}h`,
   };
 }
 
@@ -142,13 +160,22 @@ export function buildSprEscalation(standIn: Recipient, data: SprMessageData, hou
       `so it now comes to you as the stand-in.\n\n${sprFacts(data)}`,
     entityType: "spr",
     entityId: data.sprNo,
-    dedupeKey: `spr-escalation:${data.sprNo}:${hoursWaiting}h`,
+    dedupeKey: `spr-escalation:${data.sprNo}${round(data)}:${hoursWaiting}h`,
   };
 }
 
 export function buildSprDecision(
   requester: Recipient,
-  data: { sprNo: string; partNo: string; quantity: number; decision: "Approved" | "Rejected"; decidedBy: string; remarks: string | null },
+  data: {
+    sprNo: string;
+    partNo: string;
+    quantity: number;
+    decision: "Approved" | "Rejected";
+    decidedBy: string;
+    remarks: string | null;
+    /** True for the first rejection: the product manager may appeal once. False after an appeal: the case is closed. */
+    canAppeal: boolean;
+  },
 ): OutgoingMessage {
   return {
     type: "spr_decision",
@@ -160,7 +187,9 @@ export function buildSprDecision(
       `Remarks: ${data.remarks && data.remarks.trim() ? data.remarks : "(none)"}\n\n` +
       (data.decision === "Approved"
         ? "Next step: the purchase team prepares the vendor PO. Nothing has been sent to the vendor or to Navision automatically."
-        : "No purchase will be made for this SPR."),
+        : data.canAppeal
+          ? `No purchase will be made for this SPR as it stands. If you have another reason, you can appeal once: open ${data.sprNo} and click "Appeal". A second rejection closes the case.`
+          : "This was the decision on your appeal, so the case is closed. No purchase will be made for this SPR. Raise a new SPR if the stock is still needed."),
     entityType: "spr",
     entityId: data.sprNo,
   };

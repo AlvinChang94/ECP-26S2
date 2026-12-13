@@ -69,6 +69,23 @@ export function SprFacts({ spr }: { spr: SprRow }) {
             {spr.requestedBy} on {formatDateTime(spr.createdAt)}
           </td>
         </tr>
+        {spr.appealedAt ? (
+          <>
+            <tr>
+              <td className="muted">First rejection</td>
+              <td data-testid="spr-first-rejection">
+                {spr.firstRejectedBy ?? "The approver"}
+                {spr.firstRejectedAt ? ` on ${formatDateTime(spr.firstRejectedAt)}` : ""}: {spr.firstRejectionRemarks ?? "(no remarks)"}
+              </td>
+            </tr>
+            <tr>
+              <td className="muted">Reason for the appeal</td>
+              <td data-testid="spr-appeal-reason">
+                {spr.appealReason} <span className="muted small">{formatDateTime(spr.appealedAt)}</span>
+              </td>
+            </tr>
+          </>
+        ) : null}
       </tbody>
     </table>
   );

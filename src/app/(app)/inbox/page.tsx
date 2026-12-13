@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
 import { requireArea } from "@/app/_lib/session";
+import { ConfirmButton } from "@/components/ConfirmButton";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { TypeBadge } from "@/components/TypeBadge";
@@ -12,7 +13,7 @@ import { DOCUMENT_SPECS, DOCUMENT_TYPES, LOW_CONFIDENCE_THRESHOLD } from "@/doma
 import { formatDateTime } from "@/domain/time";
 import { getDeps } from "@/services/deps";
 import { listDocuments, listInbox } from "@/services/intake";
-import { confirmTypeAction, importAllAction, importMessageAction } from "./actions";
+import { confirmTypeAction, importAllAction, importMessageAction, removeDocumentAction } from "./actions";
 
 const CHANNEL_LABELS: Record<string, string> = { email: "Email", whatsapp: "WhatsApp", upload: "Upload" };
 
@@ -172,7 +173,17 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
                       <Link className="btn btn-secondary btn-small" href={`/documents/${document.id}`}>
                         Choose type
                       </Link>
-                    ) : null}
+                    ) : null}{" "}
+                    {/* Demo convenience: take a wrong upload out, or repeat a scene. The service refuses what can no longer be undone. */}
+                    <form action={removeDocumentAction} className="inline-form">
+                      <input type="hidden" name="documentId" value={document.id} />
+                      <ConfirmButton
+                        className="btn btn-danger btn-small"
+                        question={`Remove ${document.fileName}? An order that exists only because of it is removed too. The audit log keeps a record.`}
+                      >
+                        Remove
+                      </ConfirmButton>
+                    </form>
                   </td>
                 </tr>
               );

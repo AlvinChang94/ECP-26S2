@@ -48,6 +48,15 @@ export type FieldSpec = {
 /** proforma: Spectra's own PI (its Navision sales order) records the real PI number and amount, or the order itself when the customer ordered by email. */
 export type RouteKind = "order" | "proforma" | "payment" | "shipment" | "filed";
 
+/** Why a document is taken back from where it was routed: a person gave it another type, or removed it from OrderFlow. */
+export type DetachCause = "retyped" | "removed";
+
+/** The words for a DetachCause in messages, for example "This document already led to an export, so it can no longer be removed." */
+export const DETACH_WORDS: Record<DetachCause, { cannot: string; because: (actorName: string, fileName: string) => string }> = {
+  retyped: { cannot: "its type can no longer be changed", because: (actorName, fileName) => `${actorName} changed the type of ${fileName}` },
+  removed: { cannot: "it can no longer be removed", because: (actorName, fileName) => `${actorName} removed ${fileName}` },
+};
+
 export type DocumentTypeSpec = {
   type: DocumentType;
   label: string;

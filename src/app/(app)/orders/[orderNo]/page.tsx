@@ -132,8 +132,13 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
             <tr>
               <td className="muted">Promised ship date</td>
               <td>
-                {order.promisedShipDate ? formatDate(order.promisedShipDate) : "not set yet"}
-                {status.shipRiskNote ? <span className="muted"> · {status.shipRiskNote}</span> : null}
+                {order.promisedShipDate ? formatDate(order.promisedShipDate) : proforma ? "not in Navision's data for this order" : "not set yet"}
+                {/* An order that starts from Spectra's own PI is already in Navision: its date is kept there and read from there, never typed here. */}
+                {!order.promisedShipDate && proforma ? (
+                  <span className="muted"> · It is set on the sales order in Navision; OrderFlow reads it from there.</span>
+                ) : status.shipRiskNote ? (
+                  <span className="muted"> · {status.shipRiskNote}</span>
+                ) : null}
               </td>
             </tr>
             <tr>
@@ -190,7 +195,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
       <div className="grid-2">
         <div>
           <div className="card card-tight">
-            <div className="card-title">{exported ? "In Navision (last approved export)" : proforma ? "In Navision (Spectra printed the proforma invoice)" : "Not exported yet"}</div>
+            <div className="card-title">{exported ? "In Navision (last approved export)" : proforma ? "In Navision" : "Not exported yet"}</div>
             {exported ? (
               <table className="table">
                 <tbody>

@@ -49,7 +49,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">Spectra OrderFlow</div>
-        <div className="brand-sub">Proof of concept</div>
         <nav>
           {NAVIGATION.map((section) => ({ ...section, links: section.links.filter((link) => canOpen(persona.role, link.area)) }))
             .filter((section) => section.links.length > 0)

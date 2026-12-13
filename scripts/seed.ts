@@ -14,7 +14,7 @@ import { generateSampleData } from "./sample-data/generate";
 import { DEMO_NOW } from "./sample-data/master";
 import { seedDemoScenario } from "./seed-scenario";
 import { buildSpectraInbox } from "./spectra/inbox";
-import { loadSpectraScenario, seedSpectraScenario } from "./spectra/scenario";
+import { focusScenario, loadSpectraScenario, seedSpectraScenario } from "./spectra/scenario";
 
 const DEMO_SEED_CLAIM = "demoSeedClaim";
 
@@ -103,9 +103,16 @@ async function main(): Promise<void> {
     );
     process.exit(1);
   }
-  const scenario = spectra ? loadSpectraScenario() : null;
+  // --focus=3: the Spectra demo for one user story only (its own history and Inbox), so other customers' orders stay out of view.
+  const focusArgument = process.argv.find((argument) => argument.startsWith("--focus="));
+  const focus = focusArgument ? Number(focusArgument.slice("--focus=".length)) : null;
+  if (focus !== null && !(Number.isInteger(focus) && focus >= 1 && focus <= 6)) throw new Error("--focus needs a user story number, for example --focus=3.");
+  if (focus !== null && !spectra) throw new Error("--focus only applies to the Spectra demo (data/spectra).");
+  const fullScenario = spectra ? loadSpectraScenario() : null;
+  const scenario = fullScenario && focus !== null ? focusScenario(fullScenario, focus) : fullScenario;
+  if (focus !== null) console.log(`Focused on user story ${focus}: only its history and Inbox documents are loaded.`);
   if (scenario) {
-    const inbox = await buildSpectraInbox(scenario);
+    const inbox = await buildSpectraInbox(scenario, { focused: focus !== null });
     console.log(`1. Spectra's documents: Navision data from data/spectra/navision, ${inbox.copied} PDFs waiting in data/spectra/inbox.`);
     for (const warning of inbox.warnings) console.log(`   Note: ${warning}`);
   } else if (regenerate) {

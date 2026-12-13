@@ -108,10 +108,15 @@ Each scheduled run is also listed under Systems Manager, Run Command, Command hi
 
 ```bash
 npm run aws:reset-demo   # empties the database, reloads Spectra's pack, replays the history (about 3 minutes)
+npm run aws:reset-demo -- story3   # the same, but only Story 3's history and Inbox document (a focused demo)
 npm run aws:update       # fetches the latest main, installs, migrates, builds, restarts (about 5 minutes)
 ```
 
 Both use the AWS CLI you are signed in with, find the server from the stack's outputs (`ORDERFLOW_STACK` and `AWS_REGION` change the defaults `orderflow` and `ap-southeast-1`), and print the server's output. The same commands can be run in a Session Manager shell on the server: `sudo /usr/local/bin/orderflow-reset-demo`. A reset keeps the email settings and does not email the replayed history.
+
+## Scanned PDFs and Amazon Textract
+
+On AWS, a PDF with no text layer (a scan) is read by Amazon Textract after it is stored in S3; a PDF with text is read by pdf.js as on a laptop, with no Textract call. The document page shows "Scanned PDF (no text layer): read with Amazon Textract." Reading a scan takes a few seconds to a minute, while the import waits. If Textract fails, the document is still taken in and the page says why. `SCAN_READER=none` in the server's `.env` turns it off. Cost: about USD 1.50 per 1,000 pages (text detection).
 
 ## Changing the sender or the receiving inbox
 

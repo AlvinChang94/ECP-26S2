@@ -56,10 +56,22 @@ describe("AWS settings", () => {
     expect(createExtractor(config).name).toContain("Amazon Textract");
   });
 
+  it("reads scanned PDFs with Textract on AWS (PDFs in S3) and never on a laptop, unless told otherwise", () => {
+    const aws = load({ STORAGE_BACKEND: "s3", S3_BUCKET: "orderflow-docs" });
+    expect(aws.scanReader).toBe("textract");
+    expect(createExtractor(aws).name).toContain("Amazon Textract");
+    expect(createExtractor(aws).name).toContain("for scanned PDFs");
+    const laptop = load({});
+    expect(laptop.scanReader).toBe("none");
+    expect(createExtractor(laptop).name).not.toContain("Textract");
+    expect(load({ STORAGE_BACKEND: "s3", S3_BUCKET: "orderflow-docs", SCAN_READER: "none" }).scanReader).toBe("none");
+  });
+
   it.each([
     ["S3 without a bucket", { STORAGE_BACKEND: "s3" }, /S3_BUCKET/],
     ["SES without a sender", { NOTIFIER: "ses" }, /SES_FROM_ADDRESS/],
     ["Textract without S3-backed storage", { EXTRACTOR: "textract" }, /STORAGE_BACKEND=s3/],
+    ["Textract for scans without S3-backed storage", { SCAN_READER: "textract" }, /SCAN_READER=textract needs/],
     ["a database URL that is neither SQLite nor MySQL", { DATABASE_URL: "postgres://x@y/z" }, /file:.*mysql:\/\//],
     ["a jobs secret that is too short", { JOBS_SECRET: "short" }, /JOBS_SECRET/],
   ])("refuses %s with a clear message", (_name, env, message) => {

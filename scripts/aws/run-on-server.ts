@@ -1,5 +1,5 @@
 // What: runs one of the AWS server's commands from a laptop and prints its output: reset the demo, or update to the latest main.
-// Who calls it: `npm run aws:reset-demo` and `npm run aws:update`. Uses the AWS CLI you signed in with (`aws configure` or `aws sso login`); no keys here.
+// Who calls it: `npm run aws:reset-demo` (add `-- story3` for the Story 3 demo only) and `npm run aws:update`. Uses the AWS CLI you signed in with (`aws configure` or `aws sso login`); no keys here.
 // To extend: add a command to COMMANDS; it must be one of the orderflow-* commands infra/ec2/install-commands.sh installs on the server.
 import { execFileSync } from "node:child_process";
 
@@ -30,19 +30,24 @@ function serverCommand(run: string): string {
   return `bash -o pipefail -c '${run} 2>&1 | LC_ALL=C tr -cd "[:print:][:space:]"'`;
 }
 
+/** Extra words a command accepts, e.g. `npm run aws:reset-demo -- story3`. Anything else is refused before it reaches the server. */
+const OPTIONS: Partial<Record<keyof typeof COMMANDS, string[]>> = { "reset-demo": ["story3"] };
+
 async function main(): Promise<void> {
   const name = process.argv[2] as keyof typeof COMMANDS;
+  const option = process.argv[3];
   const command = COMMANDS[name];
-  if (!command) {
-    console.error(`Usage: tsx scripts/aws/run-on-server.ts ${Object.keys(COMMANDS).join(" | ")}`);
+  if (!command || (option !== undefined && !OPTIONS[name]?.includes(option))) {
+    console.error(`Usage: tsx scripts/aws/run-on-server.ts ${Object.keys(COMMANDS).join(" | ")}   (reset-demo also takes: story3)`);
     process.exit(1);
   }
+  const run = option ? `${command.run} ${option}` : command.run;
   const instanceId = aws(["cloudformation", "describe-stacks", "--stack-name", stackName, "--query", "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue | [0]"]);
-  console.log(`${command.what} on ${instanceId} (stack ${stackName}, ${region}). This takes a few minutes...`);
+  console.log(`${command.what}${option ? ` (${option})` : ""} on ${instanceId} (stack ${stackName}, ${region}). This takes a few minutes...`);
   const commandId = aws([
     "ssm", "send-command", "--instance-ids", instanceId, "--document-name", "AWS-RunShellScript",
     "--comment", `OrderFlow ${name} from a laptop`, "--timeout-seconds", "1800",
-    "--parameters", JSON.stringify({ commands: [serverCommand(command.run)], executionTimeout: ["1800"] }),
+    "--parameters", JSON.stringify({ commands: [serverCommand(run)], executionTimeout: ["1800"] }),
     "--query", "Command.CommandId",
   ]);
 

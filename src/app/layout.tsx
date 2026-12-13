@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Spectra OrderFlow (proof of concept)",
+  title: "Spectra OrderFlow",
   description: "Purchase and sales order automation proof of concept, on sample data (see docs/DATA_SOURCES.md).",
 };
 

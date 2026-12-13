@@ -61,8 +61,18 @@ export const SpectraScenarioSchema = z.object({
   /** The demo's "now": the app's clock is pinned here after the seed. */
   now: Instant,
   /** PDFs left waiting in the Inbox for the live demo, with when and how each arrived. */
-  inbox: z.array(z.object({ file: PackFile, channel: z.enum(["email", "whatsapp"]), sender: z.string(), receivedAt: z.iso.datetime({ offset: true }), why: z.string() })),
-  steps: z.array(z.object({ label: z.string() }).and(StepSchema)),
+  inbox: z.array(
+    z.object({
+      file: PackFile,
+      channel: z.enum(["email", "whatsapp"]),
+      sender: z.string(),
+      receivedAt: z.iso.datetime({ offset: true }),
+      why: z.string(),
+      /** The user stories this document is needed for (a focused reset keeps only those). Leave out: the full demo only. */
+      stories: z.array(z.number().int().min(1).max(6)).optional(),
+    }),
+  ),
+  steps: z.array(z.object({ label: z.string(), stories: z.array(z.number().int().min(1).max(6)).optional() }).and(StepSchema)),
 });
 export type SpectraScenario = z.infer<typeof SpectraScenarioSchema>;
 
@@ -71,6 +81,18 @@ export const SPECTRA_SCENARIO_FILE = path.join(SPECTRA_PACK, "scenario.json");
 
 export function loadSpectraScenario(file = SPECTRA_SCENARIO_FILE): SpectraScenario {
   return SpectraScenarioSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+}
+
+/**
+ * A demo of one user story only: just the history steps and Inbox documents tagged with that story, so the audience
+ * is not shown other customers' orders. The demo's "now" stays the same. Without a focus the whole scenario is used.
+ */
+export function focusScenario(scenario: SpectraScenario, story: number): SpectraScenario {
+  return {
+    ...scenario,
+    inbox: scenario.inbox.filter((entry) => entry.stories?.includes(story)),
+    steps: scenario.steps.filter((step) => step.stories?.includes(story)),
+  };
 }
 
 function readPackFile(file: string): { bytes: Uint8Array; fileName: string } {

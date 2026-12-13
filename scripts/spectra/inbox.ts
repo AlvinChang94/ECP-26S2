@@ -22,7 +22,7 @@ function samplePdfs(): string[] {
 }
 
 /** Rebuilds the Inbox folder and its manifest. Returns warnings about sample PDFs the demo does not use. */
-export async function buildSpectraInbox(scenario: SpectraScenario): Promise<{ copied: number; warnings: string[] }> {
+export async function buildSpectraInbox(scenario: SpectraScenario, options: { focused?: boolean } = {}): Promise<{ copied: number; warnings: string[] }> {
   if (!existsSync(SAMPLES)) throw new Error('Spectra\'s sample documents are not in "data/Sample data". Copy the folder there first (it is never committed).');
   await buildFabricatedDocuments(); // the fabricated POs are rebuilt from their spec, so they always match it
 
@@ -40,6 +40,8 @@ export async function buildSpectraInbox(scenario: SpectraScenario): Promise<{ co
   writeFileSync(path.join(inbox, "manifest.json"), `${JSON.stringify({ messages }, null, 2)}\n`);
 
   const used = new Set([...scenario.inbox.map((entry) => entry.file), ...scenario.steps.flatMap((step) => ("file" in step ? [step.file] : []))]);
+  // A focused demo leaves most samples out on purpose, so only the full demo reports unused ones.
+  if (options.focused) return { copied: messages.length, warnings: [] };
   const warnings = samplePdfs()
     .filter((file) => !used.has(file))
     .map((file) => `${file} is neither in the demo history nor in the Inbox.`);

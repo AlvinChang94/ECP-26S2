@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const report = await runGolden({
     goldenDir,
-    extractor: createExtractor(spectra ? { ...config, extractor: "default" } : config),
+    extractor: createExtractor(spectra ? { ...config, extractor: "default", scanReader: "none" } : config),
     only,
   });
   console.log(formatGoldenReport(report));

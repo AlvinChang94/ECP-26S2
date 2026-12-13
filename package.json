@@ -15,6 +15,7 @@
     "seed": "tsx scripts/seed.ts --regenerate-data",
     "reset-demo": "tsx scripts/seed.ts",
     "seed:spectra": "tsx scripts/seed.ts --spectra",
+    "seed:story3": "tsx scripts/seed.ts --spectra --focus=3",
     "seed:synthetic": "tsx scripts/seed.ts --regenerate-data --synthetic",
     "pack:upload": "tsx scripts/spectra/upload-pack.ts",
     "aws:reset-demo": "tsx scripts/aws/run-on-server.ts reset-demo",

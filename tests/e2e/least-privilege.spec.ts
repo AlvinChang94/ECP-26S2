@@ -37,6 +37,11 @@ test.describe("Least privilege and system settings", () => {
     await page.getByRole("link", { name: "Email settings" }).click();
     await page.getByRole("button", { name: "Use the stack's addresses again" }).click();
     await expect(successNotice(page)).toContainText("The stack's addresses apply again");
+
+    // Mock Navision shows its files after server actions have run (it once compared classes, which differ between Next.js layers).
+    await page.getByRole("link", { name: "Mock Navision" }).click();
+    await expect(page.getByRole("heading", { name: /Export folder/ })).toBeVisible();
+    await expect(page.getByText("different Navision gateway")).toHaveCount(0);
   });
 
   test("failure path: a page outside the role is refused with a reason, and so is a download, even when typed in directly", async ({ page }) => {

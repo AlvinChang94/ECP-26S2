@@ -43,6 +43,7 @@ export const AUDIT_ACTIONS = [
   "pi_recorded",
   // SPR
   "spr_created",
+  "spr_draft_edited",
   "spr_submitted",
   "spr_reminder_sent",
   "spr_escalated",

@@ -203,6 +203,61 @@ export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "
   return sprNo;
 }
 
+/**
+ * A product manager changes a Draft SPR before submitting it: part number, quantity and reason. A new part number is looked
+ * up again, so vendor and price always come from Navision. Each changed value is an audit event with the old and new value.
+ * Once submitted, an SPR can no longer be edited (the approver decides on what was sent).
+ */
+export async function updateSprDraft(deps: Pick<Deps, "db" | "clock" | "navision" | "config">, actor: Actor, sprNo: string, input: CreateSprInput): Promise<number> {
+  requireProductManager(actor);
+  const draft = await getSpr(deps, sprNo);
+  requireThat(draft.status === "Draft", `${sprNo} is ${draft.status}; only a Draft SPR can be edited.`);
+  const problem = validateSprDraft(input);
+  if (problem) throw new UserError(problem);
+  const part = await lookupPart(deps, input.partNo);
+  requireThat(part, `Part ${input.partNo.trim()} is not in Navision, so vendor and price cannot be filled in. Check the part number.`);
+  const unitPrice = part.item.purchasePrice;
+  requireThat(unitPrice, `Navision has no purchase price for ${part.item.itemNo}, so the SPR cannot be filled in. Add the price in Navision first.`);
+
+  const after = {
+    partNo: part.item.itemNo,
+    description: part.item.description,
+    vendorId: part.item.vendorId,
+    vendorName: part.vendor?.name ?? part.item.vendorId,
+    unitPrice,
+    currency: part.item.currency,
+    quantity: input.quantity as number,
+    reason: input.reason.trim(),
+    sellPrice: deps.config.showMargin ? part.item.price : null,
+  };
+  // Only what a person typed is listed in the audit log; vendor and price follow the part number.
+  const typed: { field: "partNo" | "quantity" | "reason"; before: string; after: string }[] = [
+    { field: "partNo", before: draft.partNo, after: after.partNo },
+    { field: "quantity", before: String(draft.quantity), after: String(after.quantity) },
+    { field: "reason", before: draft.reason, after: after.reason },
+  ];
+  const changes = typed.filter((change) => change.before !== change.after);
+  if (changes.length === 0) return 0;
+
+  await deps.db.spr.update({ where: { sprNo }, data: after });
+  for (const change of changes) {
+    await recordAudit(deps, {
+      actor,
+      action: "spr_draft_edited",
+      entityType: "spr",
+      entityId: sprNo,
+      orderNo: draft.sourceOrderNo,
+      field: change.field,
+      oldValue: change.before,
+      newValue: change.after,
+      summary:
+        `${actor.name} changed the ${change.field === "partNo" ? "part number" : change.field} of draft ${sprNo} from "${change.before}" to "${change.after}"` +
+        (change.field === "partNo" ? `; vendor ${after.vendorName} and price ${after.currency} ${after.unitPrice} were filled from Navision.` : "."),
+    });
+  }
+  return changes.length;
+}
+
 function staffByName(directory: StaffDirectory, name: string | null): StaffMember | null {
   return directory.staff.find((member) => member.name === name) ?? null;
 }

@@ -8,7 +8,7 @@ import { loadConfig } from "@/adapters/config";
 import { buildDeps } from "@/services/deps";
 import { runDueJobs } from "@/services/jobs";
 import { listOutbox } from "@/services/outbox";
-import { appealSpr, createSpr, decideSpr, getSpr, latestApprovalTokenFromOutbox, listSprJobs, listSuggestedSprs, lookupPart, openApprovalLink, parseEvidence, resendApprovalLink, submitSpr } from "@/services/spr";
+import { appealSpr, createSpr, decideSpr, getSpr, latestApprovalTokenFromOutbox, listSprJobs, listSuggestedSprs, lookupPart, openApprovalLink, parseEvidence, resendApprovalLink, submitSpr, updateSprDraft } from "@/services/spr";
 import { captureCustomerPo } from "../helpers/flows";
 import { createWorkspace, PRIYA, PROJECT_ROOT, SAM, type TestWorkspace } from "../helpers/workspace";
 
@@ -80,6 +80,32 @@ describe("creating an SPR from a part number", () => {
     const withMargin = buildDeps(config, workspace.clock, { db: workspace.deps.db });
     const sprNo = await createSpr(withMargin, PRIYA, { partNo: "AB1234X", quantity: 40, reason: "Short on an order" });
     expect((await getSpr(workspace.deps, sprNo)).sellPrice).toBe("12.40");
+  });
+});
+
+describe("editing a draft", () => {
+  it("changes quantity and reason, fills vendor and price again for a new part, and records each change", async () => {
+    const sprNo = await createSpr(workspace.deps, PRIYA, { partNo: "AB1234X", quantity: 40, reason: "Short on an open order" });
+    expect(await updateSprDraft(workspace.deps, PRIYA, sprNo, { partNo: "UPS-650", quantity: 12, reason: "Short on an open order" })).toBe(2);
+
+    const spr = await getSpr(workspace.deps, sprNo);
+    expect(spr).toMatchObject({ status: "Draft", partNo: "UPS-650", vendorName: "Beta Parts", unitPrice: "47.20", quantity: 12, reason: "Short on an open order" });
+    const edits = await workspace.deps.db.auditEvent.findMany({ where: { action: "spr_draft_edited", entityId: sprNo }, orderBy: { id: "asc" } });
+    expect(edits.map((event) => [event.field, event.oldValue, event.newValue, event.actorName])).toEqual([
+      ["partNo", "AB1234X", "UPS-650", "Priya Nair"],
+      ["quantity", "40", "12", "Priya Nair"],
+    ]);
+    expect(await updateSprDraft(workspace.deps, PRIYA, sprNo, { partNo: "UPS-650", quantity: 12, reason: "Short on an open order" })).toBe(0);
+  });
+
+  it("refuses an unknown part, a bad quantity, another role, and a submitted SPR", async () => {
+    const sprNo = await createSpr(workspace.deps, PRIYA, { partNo: "AB1234X", quantity: 40, reason: "Short on an open order" });
+    await expect(updateSprDraft(workspace.deps, PRIYA, sprNo, { partNo: "AB-1234X", quantity: 40, reason: "Short" })).rejects.toThrow(/not in Navision/);
+    await expect(updateSprDraft(workspace.deps, PRIYA, sprNo, { partNo: "AB1234X", quantity: 0, reason: "Short" })).rejects.toThrow(/whole number above zero/);
+    await expect(updateSprDraft(workspace.deps, SAM, sprNo, { partNo: "AB1234X", quantity: 5, reason: "Short" })).rejects.toThrow(/Only a product manager/);
+    await submitSpr(workspace.deps, PRIYA, sprNo);
+    await expect(updateSprDraft(workspace.deps, PRIYA, sprNo, { partNo: "AB1234X", quantity: 5, reason: "Short" })).rejects.toThrow(/only a Draft SPR can be edited/);
+    expect((await getSpr(workspace.deps, sprNo)).quantity).toBe(40);
   });
 });
 

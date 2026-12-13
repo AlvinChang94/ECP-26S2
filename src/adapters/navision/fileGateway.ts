@@ -40,7 +40,20 @@ import {
   VendorsFileSchema,
 } from "./schemas";
 
+/**
+ * True when the app's Navision is this file-based stand-in, so the Mock Navision page can show its files.
+ * It checks a marker, not `instanceof`: the app keeps its adapters in a long-lived cache, and after Next.js reloads the
+ * code (npm run dev does on every file change) the cached object belongs to the old copy of the class, so `instanceof`
+ * said "no" for every persona until the server was restarted.
+ */
+export function isFileNavisionGateway(gateway: NavisionGateway): gateway is FileNavisionGateway {
+  return (gateway as Partial<FileNavisionGateway>).kind === "file-navision";
+}
+
 export class FileNavisionGateway implements NavisionGateway {
+  /** Marker read by isFileNavisionGateway(). */
+  readonly kind = "file-navision";
+
   constructor(private readonly dir: string) {}
 
   // ---------------------------------------------------------------- reads

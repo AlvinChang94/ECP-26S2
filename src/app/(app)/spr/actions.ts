@@ -1,4 +1,4 @@
-// What: server actions for SPRs: create (and optionally submit), submit a draft, send a new approval link, appeal a rejection once.
+// What: server actions for SPRs: create (and optionally submit), edit and submit a draft, send a new approval link, appeal a rejection once.
 // Who calls it: the forms on /spr/new and /spr/[sprNo].
 // To extend: approval itself does not happen here; it comes through the signed link (src/app/approve/[token]).
 "use server";
@@ -6,7 +6,7 @@
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
-import { appealSpr, createSpr, resendApprovalLink, setApproverAway, submitSpr } from "@/services/spr";
+import { appealSpr, createSpr, resendApprovalLink, setApproverAway, submitSpr, updateSprDraft } from "@/services/spr";
 
 export async function createSprAction(formData: FormData): Promise<void> {
   const persona = await requireArea("spr");
@@ -24,6 +24,20 @@ export async function createSprAction(formData: FormData): Promise<void> {
       return { goTo: `/spr/${sprNo}`, notice: `${sprNo} was submitted. The approval link is in the Outbox.` };
     }
     return { goTo: `/spr/${sprNo}`, notice: `${sprNo} was saved as a draft.` };
+  });
+}
+
+/** The product manager changes a Draft SPR's part number, quantity or reason. Vendor and price follow the part number. */
+export async function updateSprDraftAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("spr");
+  const sprNo = formText(formData, "sprNo");
+  await runAction(`/spr/${sprNo}`, async () => {
+    const changed = await updateSprDraft(await getDeps(), actorOf(persona), sprNo, {
+      partNo: formText(formData, "partNo"),
+      quantity: formNumber(formData, "quantity"),
+      reason: formText(formData, "reason"),
+    });
+    return { notice: changed === 0 ? "Nothing was changed." : `${sprNo} was saved (${changed} change${changed === 1 ? "" : "s"}, recorded in its history).` };
   });
 }
 

@@ -17,7 +17,7 @@ import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { listOutbox, notificationLabel } from "@/services/outbox";
 import { getSpr, listSprJobs, openLinkUntil, parseEvidence } from "@/services/spr";
-import { appealSprAction, resendLinkAction, submitSprAction } from "../actions";
+import { appealSprAction, resendLinkAction, submitSprAction, updateSprDraftAction } from "../actions";
 
 const JOB_LABELS: Record<string, string> = {
   spr_reminder: "Reminder",
@@ -65,6 +65,32 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
           <div className="card card-tight">
             <div className="card-title">Request</div>
             <SprFacts spr={spr} />
+            {spr.status === "Draft" && isProductManager ? (
+              // A draft can still change; once submitted, the approver decides on exactly what was sent.
+              <details style={{ padding: "0 16px" }} data-testid="edit-draft">
+                <summary>Edit the draft</summary>
+                <form action={updateSprDraftAction} className="stack" style={{ marginTop: 8 }}>
+                  <input type="hidden" name="sprNo" value={sprNo} />
+                  <div className="field">
+                    <label htmlFor="partNo">Part number (vendor and price are filled from Navision again)</label>
+                    <input id="partNo" name="partNo" type="text" defaultValue={spr.partNo} required />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="quantity">Quantity</label>
+                    <input id="quantity" name="quantity" type="number" min={1} defaultValue={spr.quantity} required style={{ width: 140 }} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="reason">Reason</label>
+                    <textarea id="reason" name="reason" defaultValue={spr.reason} required />
+                  </div>
+                  <div>
+                    <button className="btn btn-secondary btn-small" type="submit">
+                      Save the draft
+                    </button>
+                  </div>
+                </form>
+              </details>
+            ) : null}
             {spr.status === "Draft" ? (
               <div style={{ padding: 16 }}>
                 <form action={submitSprAction}>

@@ -81,7 +81,10 @@ export function SprFacts({ spr }: { spr: SprRow }) {
             <tr>
               <td className="muted">Reason for the appeal</td>
               <td data-testid="spr-appeal-reason">
-                {spr.appealReason} <span className="muted small">{formatDateTime(spr.appealedAt)}</span>
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+                  <span>{spr.appealReason}</span>
+                  <span className="muted small nowrap">{formatDateTime(spr.appealedAt)}</span>
+                </div>
               </td>
             </tr>
           </>

@@ -4,7 +4,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ExportConflictError, ExportNotApprovedError, type ExportApproval } from "@/adapters/navision/gateway";
+import { isFileNavisionGateway } from "@/adapters/navision/fileGateway";
+import { ExportConflictError, ExportNotApprovedError, type ExportApproval, type NavisionGateway } from "@/adapters/navision/gateway";
 import { sha256OfText } from "@/domain/hash";
 import { type CustomerCardExport, type SalesOrderExport, serializeExportFile } from "@/domain/po/exportFile";
 import { createWorkspace, type TestWorkspace } from "../helpers/workspace";
@@ -133,5 +134,15 @@ describe("writes", () => {
     const result = await workspace.deps.navision.createCustomerCard(card, approvalFor(card));
     expect(result.path).toBe("export/customerCards/kathmandu-digital-hub.json");
     expect((await workspace.deps.navision.getCustomerByName("Kathmandu Digital Hub"))?.customerNo).toBe("(pending import)");
+  });
+});
+
+describe("isFileNavisionGateway (the Mock Navision page)", () => {
+  it("recognises the file stand-in even when the object comes from another copy of the class", () => {
+    expect(isFileNavisionGateway(workspace.deps.navision)).toBe(true);
+    // After Next.js reloads the code, the cached gateway is an instance of the old class: only its shape is the same.
+    const fromAnotherCopy = Object.assign(Object.create(null), { ...workspace.deps.navision, kind: "file-navision" }) as NavisionGateway;
+    expect(isFileNavisionGateway(fromAnotherCopy)).toBe(true);
+    expect(isFileNavisionGateway({} as NavisionGateway)).toBe(false);
   });
 });

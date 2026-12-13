@@ -1,6 +1,6 @@
 // What: the DocumentExtractor interface. "AI reads, nothing more": classify a PDF and extract its fields.
-// Who calls it: the intake service. Implementations: DefaultExtractor (no keys needed) and LlmExtractor (optional).
-// To extend: in AWS this becomes Textract (text and positions) plus Bedrock (fields); see docs/AWS_MAPPING.md.
+// Who calls it: intake. Implementations: DefaultExtractor, optional LlmExtractor, and optional AWS TextractExtractor.
+// To extend: Textract reads text and invoice fields in AWS; Bedrock field extraction remains optional future work.
 import type { DetectedType, DocumentType, ExtractedField } from "@/domain/documents";
 
 export type PdfInput = { bytes: Uint8Array; fileName: string };

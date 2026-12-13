@@ -42,6 +42,7 @@ The deck in `docs/spec/` is the source of truth. These are the places where the 
 | typescript, tsx | The compiler, and a runner for TypeScript scripts (seed, generator, golden, replay). |
 | vitest, @playwright/test | Unit, integration and golden tests; end-to-end tests (brief). |
 | @aws-sdk/client-s3 | Stores PDFs in Amazon S3 when `STORAGE_BACKEND=s3` (`src/adapters/s3FileStore.ts`); the official AWS SDK. |
+| @aws-sdk/client-textract | Reads scanned PDFs and invoice fields when `EXTRACTOR=textract` (`src/adapters/extractor/textract/index.ts`); asynchronous PDF analysis uses the existing private S3 document bucket. |
 | @aws-sdk/client-sesv2 | Sends the Outbox messages as email through Amazon SES when `NOTIFIER=ses` (`src/adapters/sesNotifier.ts`). |
 | @prisma/adapter-mariadb | Prisma's driver adapter for MySQL (it also speaks MySQL), needed to use Amazon RDS for MySQL with the Prisma 7 client. |
 | eslint, eslint-config-next | Linting with the Next.js rules. |

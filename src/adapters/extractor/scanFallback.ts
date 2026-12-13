@@ -14,6 +14,9 @@ export async function pdfHasText(bytes: Uint8Array): Promise<boolean> {
   }
 }
 
+/** The first reason on a scan that Textract read: lets the app tell "a scan Textract read" from "a scan nobody could read". */
+export const READ_WITH_TEXTRACT = "Scanned PDF (no text layer): read with Amazon Textract.";
+
 export class ScanFallbackExtractor implements DocumentExtractor {
   readonly name: string;
   /** Classify and extract run one after the other on the same bytes: remember the text check instead of reading the PDF twice. */
@@ -31,7 +34,7 @@ export class ScanFallbackExtractor implements DocumentExtractor {
     if (await this.isText(pdf)) return this.usual.classify(pdf);
     try {
       const result = await this.scans.classify(pdf);
-      return { ...result, reasons: ["Scanned PDF (no text layer): read with Amazon Textract.", ...result.reasons] };
+      return { ...result, reasons: [READ_WITH_TEXTRACT, ...result.reasons] };
     } catch (error) {
       const fallback = await this.usual.classify(pdf);
       return { ...fallback, reasons: [`Amazon Textract could not read this scan (${describe(error)}).`, ...fallback.reasons] };

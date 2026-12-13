@@ -5,10 +5,12 @@ import type { DocumentRow } from "@/adapters/db";
 import type { InboxMessage } from "@/adapters/inbox";
 import type { Actor } from "@/domain/audit";
 import { DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, type RouteKind } from "@/domain/documents";
+import { READ_WITH_TEXTRACT, pdfHasText } from "@/adapters/extractor/scanFallback";
+import { fieldLabel, findFieldSpec, normalizeInput } from "@/domain/fields";
 import { sha256OfBytes } from "@/domain/hash";
 import { recordAudit } from "./audit";
 import type { Deps } from "./deps";
-import { getDocument, workingType } from "./documents";
+import { getDocument, parseExtractedFields, workingType } from "./documents";
 import { requireThat, UserError } from "./errors";
 import { attachPoDocument, detachPoDocument } from "./orders";
 import { detachProof, registerProof } from "./payments";
@@ -194,10 +196,24 @@ const ROUTERS: Record<RouteKind, Router> = {
  * A person confirms (or corrects) the type. Only now does the document affect anything else:
  * it is routed to an order, a payment or a shipment. A wrong detected type therefore never routes silently.
  */
-export async function confirmDocumentType(deps: Deps, actor: Actor, documentId: string, type: DocumentType): Promise<RouteResult> {
+export async function confirmDocumentType(
+  deps: Deps,
+  actor: Actor,
+  documentId: string,
+  type: DocumentType,
+  options: {
+    /**
+     * Values a person typed from the PDF because nothing could read it (a scan). They are recorded as edits, with the
+     * person's name, before the document is routed, so routing (an order, a payment match, a shipment) uses them.
+     */
+    typedValues?: Record<string, string>;
+  } = {},
+): Promise<RouteResult> {
   let document = await getDocument(deps, documentId);
   const spec = DOCUMENT_SPECS[type];
   requireThat(spec, "Choose one of the known document types.");
+  // Typed values are checked before anything changes, so a wrong field name leaves the document exactly as it was.
+  for (const key of Object.keys(options.typedValues ?? {})) requireThat(findFieldSpec(spec, key), `"${key}" is not a field of a ${spec.label}.`);
 
   if (document.typeStatus === "confirmed" && document.confirmedType === type) {
     return { kind: spec.routesTo, routedId: document.routedId, path: null };
@@ -245,9 +261,55 @@ export async function confirmDocumentType(deps: Deps, actor: Actor, documentId: 
       : `${actor.name} confirmed ${document.fileName} as ${spec.label}.`,
   });
 
+  if (options.typedValues) document = await recordTypedValues(deps, actor, document, type, options.typedValues);
+
   const routed = await ROUTERS[spec.routesTo].attach(deps, actor, document);
   await deps.db.document.update({ where: { id: document.id }, data: { routedKind: spec.routesTo, routedId: routed.routedId } });
   return { kind: spec.routesTo, routedId: routed.routedId, path: routed.path };
+}
+
+/**
+ * Records what a person typed from a PDF nothing could read. Each value is an ordinary field edit (audit log: who, when,
+ * old value, new value, "typed from the PDF"); the empty reading stays as it was. Unknown field names are refused.
+ */
+async function recordTypedValues(deps: Deps, actor: Actor, document: DocumentRow, type: DocumentType, typed: Record<string, string>): Promise<DocumentRow> {
+  const spec = DOCUMENT_SPECS[type];
+  const read = Object.fromEntries(parseExtractedFields(document).map((field) => [field.key, field.value]));
+  for (const [key, text] of Object.entries(typed)) {
+    const value = normalizeInput(text);
+    const before = read[key] ?? null;
+    if (value === null || value === before) continue;
+    await recordAudit(deps, {
+      actor,
+      action: "field_edit",
+      entityType: "document",
+      entityId: document.id,
+      field: key,
+      oldValue: before,
+      newValue: value,
+      reason: "Typed from the PDF: nothing could be read from it (a scan).",
+      summary: `${actor.name} typed ${fieldLabel(spec, key)} from ${document.fileName}: "${value}".`,
+    });
+  }
+  // The stored reference lets the shipment and payment pages find the document by its number.
+  const referenceKey = spec.referenceField;
+  const typedReference = referenceKey ? normalizeInput(typed[referenceKey]) : null;
+  return typedReference ? deps.db.document.update({ where: { id: document.id }, data: { reference: typedReference } }) : document;
+}
+
+/** True when the reader found no value at all in a PDF (so far: a PDF of an unknown type is only read once its type is chosen). */
+export function nothingWasRead(document: Pick<DocumentRow, "fieldsJson">): boolean {
+  return parseExtractedFields(document).every((field) => field.value === null || field.value.trim() === "");
+}
+
+/**
+ * True when a person must type a document's values: it is not confirmed yet, it has no text layer (a scan), and no scan
+ * reader read it either. A text PDF of an unknown type does not count: once its type is chosen, the reader reads it.
+ */
+export async function needsTyping(deps: Pick<Deps, "files">, document: DocumentRow): Promise<boolean> {
+  if (document.typeStatus === "confirmed" || !nothingWasRead(document)) return false;
+  if (document.detectedReasons?.includes(READ_WITH_TEXTRACT)) return false;
+  return !(await pdfHasText(await deps.files.get(document.fileKey)));
 }
 
 export async function listDocuments(deps: Pick<Deps, "db">, limit = 100): Promise<DocumentRow[]> {

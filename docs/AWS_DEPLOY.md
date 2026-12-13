@@ -116,7 +116,7 @@ Both use the AWS CLI you are signed in with, find the server from the stack's ou
 
 ## Scanned PDFs and Amazon Textract
 
-On AWS, a PDF with no text layer (a scan) is read by Amazon Textract after it is stored in S3; a PDF with text is read by pdf.js as on a laptop, with no Textract call. The document page shows "Scanned PDF (no text layer): read with Amazon Textract." Reading a scan takes a few seconds to a minute, while the import waits. If Textract fails, the document is still taken in and the page says why. `SCAN_READER=none` in the server's `.env` turns it off. Cost: about USD 1.50 per 1,000 pages (text detection).
+On AWS, a PDF with no text layer (a scan) is read by Amazon Textract after it is stored in S3; a PDF with text is read by pdf.js as on a laptop, with no Textract call. The document page shows "Scanned PDF (no text layer): read with Amazon Textract." Reading a scan takes a few seconds to a minute, while the import waits. If Textract fails, the document is still taken in and the page says why, and the person types the values instead (the same as on a laptop: choose the type, type the values from the PDF, confirm). Textract is refused with `SubscriptionRequiredException` on AWS accounts on the Free plan; upgrading the account to the Paid plan enables it with no code change. `SCAN_READER=none` in the server's `.env` turns it off. Cost: about USD 1.50 per 1,000 pages (text detection).
 
 ## Changing the sender or the receiving inbox
 

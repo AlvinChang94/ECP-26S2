@@ -4,6 +4,7 @@
 // To extend: when the access table in src/domain/access.ts changes, add the visible effect here.
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { PDFDocument, rgb } from "pdf-lib";
 import path from "node:path";
 import { errorNotice, signInAs, successNotice } from "./helpers";
 
@@ -68,5 +69,28 @@ test.describe("Least privilege and system settings", () => {
     });
     expect(response.status()).toBe(303);
     expect(response.headers()["location"]).toMatch(/^\/documents\//);
+  });
+
+  test("a scan (no text) is typed in by hand: choose the type, type the values, confirm; the values are kept with the person's name", async ({ page }) => {
+    // A PDF with only a shape on it: like a scan, nothing can be read from it.
+    const scan = await PDFDocument.create();
+    scan.addPage([595, 842]).drawRectangle({ x: 60, y: 600, width: 300, height: 120, color: rgb(0.85, 0.85, 0.85) });
+    await signInAs(page, "peter");
+    const upload = await page.request.post("/api/documents/upload", {
+      multipart: { file: { name: "scanned-vendor-po.pdf", mimeType: "application/pdf", buffer: Buffer.from(await scan.save()) }, type: "" },
+      maxRedirects: 0,
+    });
+    await page.goto(upload.headers()["location"] as string);
+
+    await page.getByTestId("scan-type").locator("select").selectOption("vendor_po");
+    await page.getByRole("button", { name: "Type its values" }).click();
+    const form = page.getByTestId("scan-typing");
+    await form.getByLabel("PO number *").fill("PO-SCAN-1");
+    await form.getByLabel("Vendor").fill("Pacific Components");
+    await form.getByLabel("Line 1: Part no.").fill("PC-4402");
+    await form.getByRole("button", { name: "Confirm as Vendor PO" }).click();
+
+    await expect(page.getByText("Peter Goh typed PO number from scanned-vendor-po.pdf").first()).toBeVisible();
+    await expect(page.locator("td", { hasText: "PO-SCAN-1" }).first()).toBeVisible();
   });
 });

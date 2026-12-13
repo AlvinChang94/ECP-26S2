@@ -6,19 +6,20 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam, toHighlights } from "@/app/_lib/highlights";
-import { confirmTypeAction } from "@/app/(app)/inbox/actions";
+import { confirmTypeAction, typeValuesAction } from "@/app/(app)/inbox/actions";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { PdfViewer } from "@/components/PdfViewer";
 import { Timeline } from "@/components/Timeline";
 import { TypeBadge } from "@/components/TypeBadge";
-import { DOCUMENT_SPECS, DOCUMENT_TYPES, LOW_CONFIDENCE_THRESHOLD } from "@/domain/documents";
-import { fieldLabel } from "@/domain/fields";
+import { DOCUMENT_SPECS, DOCUMENT_TYPES, isDocumentType, LOW_CONFIDENCE_THRESHOLD } from "@/domain/documents";
+import { fieldLabel, lineKey } from "@/domain/fields";
 import { formatDateTime } from "@/domain/time";
 import { listEntityTimeline } from "@/services/audit";
 import { getDeps } from "@/services/deps";
 import { loadDocument, type LoadedDocument } from "@/services/documents";
 import { UserError } from "@/services/errors";
+import { needsTyping } from "@/services/intake";
 
 export default async function DocumentPage(props: PageProps<"/documents/[id]">) {
   await requireArea("inbox");
@@ -36,6 +37,13 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
   }
   const { document, spec, fields, values } = loaded;
   const confirmed = document.typeStatus === "confirmed";
+  // Nothing could be read (a scan): instead of confirming an empty reading, the person types the values from the PDF.
+  const typing = await needsTyping(deps, document);
+  const typeAsParam = oneParam(searchParams.typeAs);
+  const typeAs = typing && typeAsParam && isDocumentType(typeAsParam) ? typeAsParam : null;
+  const typeAsSpec = typeAs ? DOCUMENT_SPECS[typeAs] : null;
+  /** Rows offered for line items; more can be added afterwards on the PO review or shipment page. */
+  const lineRows = [0, 1, 2, 3, 4];
   const sure = document.detectedType !== "unknown" && document.detectedConfidence >= LOW_CONFIDENCE_THRESHOLD * 100;
   const timeline = await listEntityTimeline(deps, "document", document.id);
   const routedHref =
@@ -92,61 +100,136 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
               </p>
             )}
 
-            <form action={confirmTypeAction} className="inline-form" style={{ marginTop: 6 }}>
-              <input type="hidden" name="documentId" value={document.id} />
-              <select name="type" defaultValue={confirmed ? (document.confirmedType ?? "") : sure ? document.detectedType : ""} aria-label="Document type" required>
-                <option value="" disabled>
-                  Choose the type...
-                </option>
-                {DOCUMENT_TYPES.map((type) => (
-                  <option key={type} value={type}>
-                    {DOCUMENT_SPECS[type].label}
+            {typing ? (
+              <form method="get" className="inline-form" style={{ marginTop: 6 }} data-testid="scan-type">
+                <select name="typeAs" defaultValue={typeAs ?? ""} aria-label="Document type" required>
+                  <option value="" disabled>
+                    Choose the type...
                   </option>
-                ))}
-              </select>
-              <button className={confirmed ? "btn btn-secondary" : "btn"} type="submit">
-                {confirmed ? "Change type" : "Confirm type"}
-              </button>
-            </form>
-          </div>
-
-          <div className="card card-tight">
-            <div className="card-title">What was read {spec ? `(as ${spec.label})` : ""}</div>
-            {fields.length === 0 ? (
-              <p className="muted" style={{ padding: 16 }}>
-                Nothing read yet.
-              </p>
-            ) : (
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Field</th>
-                    <th>Value</th>
-                    <th className="right">Confidence</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {fields.map((field) => (
-                    <tr key={field.key} className={field.key === selectedField ? "table-row-selected" : undefined}>
-                      <td>
-                        {field.bbox ? (
-                          <Link className="field-link" href={`/documents/${document.id}?field=${encodeURIComponent(field.key)}`} scroll={false}>
-                            {spec ? fieldLabel(spec, field.key) : field.key}
-                          </Link>
-                        ) : spec ? (
-                          fieldLabel(spec, field.key)
-                        ) : (
-                          field.key
-                        )}
-                      </td>
-                      <td>{values[field.key] ?? <span className="muted">not found</span>}</td>
-                      <td className="right muted">{field.value === null ? "" : `${Math.round(field.confidence * 100)}%`}</td>
-                    </tr>
+                  {DOCUMENT_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {DOCUMENT_SPECS[type].label}
+                    </option>
                   ))}
-                </tbody>
-              </table>
+                </select>
+                <button className="btn" type="submit">
+                  Type its values
+                </button>
+              </form>
+            ) : (
+              <form action={confirmTypeAction} className="inline-form" style={{ marginTop: 6 }}>
+                <input type="hidden" name="documentId" value={document.id} />
+                <select name="type" defaultValue={confirmed ? (document.confirmedType ?? "") : sure ? document.detectedType : ""} aria-label="Document type" required>
+                  <option value="" disabled>
+                    Choose the type...
+                  </option>
+                  {DOCUMENT_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {DOCUMENT_SPECS[type].label}
+                    </option>
+                  ))}
+                </select>
+                <button className={confirmed ? "btn btn-secondary" : "btn"} type="submit">
+                  {confirmed ? "Change type" : "Confirm type"}
+                </button>
+              </form>
             )}
           </div>
+
+          {typeAs && typeAsSpec ? (
+            <div className="card" data-testid="scan-typing">
+              <h2>Type what the PDF says ({typeAsSpec.label})</h2>
+              <form action={typeValuesAction} className="stack">
+                <input type="hidden" name="documentId" value={document.id} />
+                <input type="hidden" name="type" value={typeAs} />
+                {typeAsSpec.fields.map((field) => (
+                  <div className="field" key={field.key}>
+                    <label htmlFor={`typed-${field.key}`}>
+                      {field.label}
+                      {field.required ? " *" : ""}
+                    </label>
+                    <input id={`typed-${field.key}`} name={`field:${field.key}`} type="text" autoComplete="off" />
+                  </div>
+                ))}
+                {typeAsSpec.lineFields.length > 0 ? (
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        {typeAsSpec.lineFields.map((field) => (
+                          <th key={field.key}>{field.label}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lineRows.map((index) => (
+                        <tr key={index}>
+                          <td className="muted">{index + 1}</td>
+                          {typeAsSpec.lineFields.map((field) => (
+                            <td key={field.key}>
+                              <input
+                                name={`field:${lineKey(index, field.key)}`}
+                                type="text"
+                                autoComplete="off"
+                                aria-label={`Line ${index + 1}: ${field.label}`}
+                                style={{ width: "100%" }}
+                              />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : null}
+                <div>
+                  <button className="btn" type="submit">
+                    Confirm as {typeAsSpec.label}
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : null}
+
+          {typing ? null : (
+            <div className="card card-tight">
+              <div className="card-title">What was read {spec ? `(as ${spec.label})` : ""}</div>
+              {fields.length === 0 ? (
+                <p className="muted" style={{ padding: 16 }}>
+                  Nothing read yet.
+                </p>
+              ) : (
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Field</th>
+                      <th>Value</th>
+                      <th className="right">Confidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fields.map((field) => (
+                      <tr key={field.key} className={field.key === selectedField ? "table-row-selected" : undefined}>
+                        <td>
+                          {field.bbox ? (
+                            <Link className="field-link" href={`/documents/${document.id}?field=${encodeURIComponent(field.key)}`} scroll={false}>
+                              {spec ? fieldLabel(spec, field.key) : field.key}
+                            </Link>
+                          ) : spec ? (
+                            fieldLabel(spec, field.key)
+                          ) : (
+                            field.key
+                          )}
+                        </td>
+                        <td>{values[field.key] ?? <span className="muted">not found</span>}</td>
+                        <td className="right muted">{field.value === null ? "" : `${Math.round(field.confidence * 100)}%`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+          )}
 
           <div className="card">
             <h2>History</h2>

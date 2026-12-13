@@ -24,6 +24,24 @@ export async function importAllAction(): Promise<void> {
   });
 }
 
+/**
+ * A scan (nothing could be read): the person chose the type and typed the values from the PDF. They are recorded as edits
+ * with the person's name, then the type is confirmed and the document routed using them. Empty boxes are left out.
+ */
+export async function typeValuesAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("inbox");
+  const documentId = formText(formData, "documentId");
+  await runAction(`/documents/${documentId}`, async () => {
+    const type = parseDocumentType(formText(formData, "type"));
+    const typedValues: Record<string, string> = {};
+    for (const [name, value] of formData.entries()) {
+      if (name.startsWith("field:") && typeof value === "string" && value.trim() !== "") typedValues[name.slice("field:".length)] = value;
+    }
+    const route = await confirmDocumentType(await getDeps(), actorOf(persona), documentId, type, { typedValues });
+    return { goTo: pathForRoute(documentId, route) };
+  });
+}
+
 /** A person confirms or changes the type. Only then is the document routed. */
 export async function confirmTypeAction(formData: FormData): Promise<void> {
   const persona = await requireArea("inbox");

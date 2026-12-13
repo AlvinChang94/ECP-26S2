@@ -5,6 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { requireArea } from "@/app/_lib/session";
+import { canActOnShipment } from "@/domain/access";
 import { FlagCard } from "@/components/FlagCard";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -44,7 +45,8 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
     throw error;
   }
   const now = deps.clock.now();
-  const canAct = persona.role === "purchase" || persona.role === "sales";
+  // Least privilege: an incoming shipment for Spectra's own stock is the purchase team's (src/domain/access.ts).
+  const canAct = canActOnShipment(persona.role, view);
   const inbound = view.direction === "inbound";
   const timeline = await listShipmentTimeline(deps, view);
   const messages = await listOutbox(deps, { entityType: "shipment", entityId: shipmentNo });
@@ -221,7 +223,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
         {notes.map((flag) => (
           <FlagCard key={flag.fingerprint} flag={flag} />
         ))}
-        {!canAct ? <p className="muted small">Only the purchase team or a sales team member can act here. You are signed in as {persona.name}.</p> : null}
+        {!canAct ? <p className="muted small">Incoming goods for Spectra&apos;s own stock: the purchase team acts on this shipment.</p> : null}
       </div>
 
       <div className="grid-2">

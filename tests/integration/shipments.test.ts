@@ -286,15 +286,17 @@ describe("actions on the exception review page", () => {
 
   it("assigns the shipment to a team member, tells them, and records the change", async () => {
     await takeInAll("ship-receipt-short", ["invoice", "packing-list", "awb", "permit"]);
-    await expect(assignShipment(workspace.deps, SAM, { shipmentNo: "SHP-0001", staffId: "farah" })).rejects.toThrow(/purchase or sales team/);
-    await assignShipment(workspace.deps, SAM, { shipmentNo: "SHP-0001", staffId: "peter" });
+    // An incoming shipment for Spectra's own stock (no customer order) is purchase work: Sam may look, not act.
+    await expect(assignShipment(workspace.deps, SAM, { shipmentNo: "SHP-0001", staffId: "peter" })).rejects.toThrow(/the purchase team follows it up/);
+    await expect(assignShipment(workspace.deps, PETER, { shipmentNo: "SHP-0001", staffId: "farah" })).rejects.toThrow(/purchase or sales team/);
+    await assignShipment(workspace.deps, PETER, { shipmentNo: "SHP-0001", staffId: "sam" });
 
-    expect((await getShipment(workspace.deps, "SHP-0001")).shipment.assigneeName).toBe("Peter Goh");
+    expect((await getShipment(workspace.deps, "SHP-0001")).shipment.assigneeName).toBe("Sam Tan");
     const [task] = await listOutbox(workspace.deps, { type: "task_assigned" });
-    expect(task.toName).toBe("Peter Goh");
+    expect(task.toName).toBe("Sam Tan");
     expect(task.body).toContain("5 units short");
     const event = await workspace.deps.db.auditEvent.findFirstOrThrow({ where: { action: "shipment_assigned" } });
-    expect(event).toMatchObject({ actorName: "Sam Tan", oldValue: null, newValue: "Peter Goh" });
+    expect(event).toMatchObject({ actorName: "Peter Goh", oldValue: null, newValue: "Sam Tan" });
   });
 
   it("records a resolution with reason, name and time; a changed quantity needs a new decision", async () => {
@@ -324,12 +326,12 @@ describe("actions on the exception review page", () => {
     await takeInAll("ship-receipt-short", ["invoice", "packing-list", "awb", "permit"]);
     const finding = (await getShipment(workspace.deps, "SHP-0001")).flags[0];
     await recordResolution(workspace.deps, PETER, { shipmentNo: "SHP-0001", fingerprint: finding.fingerprint, reason: "Recorded against the wrong shipment" });
-    await reopenFinding(workspace.deps, SAM, { shipmentNo: "SHP-0001", fingerprint: finding.fingerprint });
+    await reopenFinding(workspace.deps, PETER, { shipmentNo: "SHP-0001", fingerprint: finding.fingerprint });
     expect((await getShipment(workspace.deps, "SHP-0001")).status).toBe("needs_review");
     const events = await workspace.deps.db.auditEvent.findMany({ where: { action: "flag_resolution" }, orderBy: { id: "asc" } });
     expect(events.map((event) => [event.actorName, event.newValue])).toEqual([
       ["Peter Goh", "resolved"],
-      ["Sam Tan", "open"],
+      ["Peter Goh", "open"],
     ]);
   });
 

@@ -45,6 +45,8 @@ export class ExportConflictError extends Error {
 export interface NavisionGateway {
   // ---- reads (safe to call any time) ----
   getItem(itemNo: string): Promise<NavItem | null>;
+  /** The item whose "Vendor Item No." is this vendor code, or null. Matches a vendor's invoice line to Spectra's item. */
+  getItemByVendorItemNo(vendorItemNo: string): Promise<NavItem | null>;
   /** Up to `limit` items whose number looks like `query`, best match first. Used only to suggest part numbers. */
   searchItems(query: string, limit?: number): Promise<NavItem[]>;
   getCustomerByName(name: string): Promise<NavCustomer | null>;

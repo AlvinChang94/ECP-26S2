@@ -2,6 +2,7 @@
 // Who calls it: the shipments pages and actions, the intake router (a confirmed shipping document), runDueJobs, the order dashboard, the seed.
 // To extend: the rules are in src/domain/shipment/assess.ts. This file only gathers documents and Navision data for them. We detect and alert, never prevent.
 import type { DocumentRow, OrderRow, ShipmentDocumentRow, ShipmentRow } from "@/adapters/db";
+import { canActOnShipment } from "@/domain/access";
 import { type Actor, SYSTEM_ACTOR, type TimelineEntry } from "@/domain/audit";
 import { DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, isDocumentType } from "@/domain/documents";
 import type { FieldEdit, FieldValues } from "@/domain/fields";
@@ -11,6 +12,7 @@ import { buildDocumentDueAlert, buildDocumentRequest, buildTaskAssigned, documen
 import { normalizeReference } from "@/domain/payment/matching";
 import {
   assessShipment,
+  quantityLines,
   type ChecklistItem,
   deriveShipmentStatus,
   type Direction,
@@ -31,6 +33,12 @@ import { loadDocumentRow } from "./documents";
 import { requireThat, UserError } from "./errors";
 import { getFulfilment } from "./fulfilment";
 import { listFlagDecisions } from "./poReview";
+
+/** One shipment: an incoming shipment for Spectra's own stock is the purchase team's (src/domain/access.ts, canActOnShipment). */
+function requireShipmentActor(actor: Actor, view: Pick<ShipmentView, "direction" | "orderNo" | "shipment">): void {
+  if (actor.role === "system" || canActOnShipment(actor.role, view)) return;
+  throw new UserError(`${view.shipment.shipmentNo} brings goods for Spectra's own stock, not for a customer order: the purchase team follows it up.`);
+}
 
 /** Story 5 is worked by the purchase team and by sales team members. Others may look. The system never decides. */
 export function requireShipmentRole(actor: Actor): void {
@@ -208,8 +216,22 @@ export async function loadShipmentView(deps: Pick<Deps, "db" | "navision" | "con
     required = requiredDocumentsFor({ local: customer?.country.trim().toLowerCase() === "singapore" });
   }
 
+  // A vendor may print its own code for an item: Navision's "Vendor Item No." says which Spectra item it is.
+  const vendorItemNos: Record<string, string> = {};
+  if (direction === "inbound") {
+    for (const entry of documents) {
+      for (const line of quantityLines(entry.values)) {
+        const code = line.partNo.trim();
+        if (code in vendorItemNos || (await deps.navision.getItem(code))) continue;
+        const item = await deps.navision.getItemByVendorItemNo(code);
+        if (item) vendorItemNos[code] = item.itemNo;
+      }
+    }
+  }
+
   const dueAt = target ? target.dueAt : shipment.dueDate;
   const assessment = assessShipment({
+    vendorItemNos,
     direction,
     reference: shipment.reference,
     ordered,
@@ -469,6 +491,7 @@ export async function editShipmentDocument(
 ): Promise<number> {
   requireShipmentRole(actor);
   const view = await getShipment(deps, input.shipmentNo);
+  requireShipmentActor(actor, view);
   requireThat(view.documents.some((entry) => entry.document.id === input.documentId), "That document does not belong to this shipment.");
   let changed = 0;
   for (const change of input.changes) {
@@ -490,6 +513,7 @@ function requiredDocument(key: string) {
 export async function requestDocument(deps: Deps, actor: Actor, input: { shipmentNo: string; documentKey: string }): Promise<void> {
   requireShipmentRole(actor);
   const view = await getShipment(deps, input.shipmentNo);
+  requireShipmentActor(actor, view);
   const required = requiredDocument(input.documentKey);
   const item = view.checklist.find((candidate) => candidate.key === (required.key as RequiredDocumentKey));
   requireThat(item?.status === "missing", `${required.label} is not missing for ${view.reference}.`);
@@ -527,6 +551,7 @@ export async function listAssignees(deps: Pick<Deps, "navision">): Promise<Staff
 export async function assignShipment(deps: Deps, actor: Actor, input: { shipmentNo: string; staffId: string }): Promise<void> {
   requireShipmentRole(actor);
   const view = await getShipment(deps, input.shipmentNo);
+  requireShipmentActor(actor, view);
   const assignee = (await listAssignees(deps)).find((member) => member.id === input.staffId);
   requireThat(assignee, "Choose a team member from the purchase or sales team.");
   requireThat(view.shipment.assigneeName !== assignee.name, `${view.shipment.shipmentNo} is already assigned to ${assignee.name}.`);
@@ -564,6 +589,7 @@ export async function assignShipment(deps: Deps, actor: Actor, input: { shipment
 export async function recordResolution(deps: Pick<Deps, "db" | "navision" | "config" | "clock">, actor: Actor, input: { shipmentNo: string; fingerprint: string; reason: string }): Promise<void> {
   requireShipmentRole(actor);
   const view = await getShipment(deps, input.shipmentNo);
+  requireShipmentActor(actor, view);
   const flag = view.flags.find((candidate) => candidate.fingerprint === input.fingerprint);
   requireThat(flag, "That finding has changed since the page was loaded (a document or quantity is different now). Check the page again.");
   requireThat(flag.severity !== "info", "This is a note, not an exception. There is nothing to resolve.");
@@ -604,6 +630,7 @@ export async function recordResolution(deps: Pick<Deps, "db" | "navision" | "con
 export async function reopenFinding(deps: Pick<Deps, "db" | "navision" | "config" | "clock">, actor: Actor, input: { shipmentNo: string; fingerprint: string }): Promise<void> {
   requireShipmentRole(actor);
   const view = await getShipment(deps, input.shipmentNo);
+  requireShipmentActor(actor, view);
   const flag = view.flags.find((candidate) => candidate.fingerprint === input.fingerprint);
   requireThat(flag?.decision, "There is no recorded resolution to take back.");
   await deps.db.flagDecision.deleteMany({ where: { entityType: "shipment", entityId: view.shipment.shipmentNo, fingerprint: flag.fingerprint } });

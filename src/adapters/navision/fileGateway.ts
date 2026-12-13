@@ -51,6 +51,12 @@ export class FileNavisionGateway implements NavisionGateway {
     return items.find((item) => item.itemNo === itemNo.trim()) ?? null;
   }
 
+  async getItemByVendorItemNo(vendorItemNo: string): Promise<NavItem | null> {
+    const { items } = await this.read("items.json", ItemsFileSchema);
+    // Exact match only, like getItem: the vendor's code as Navision records it.
+    return items.find((item) => item.vendorItemNo === vendorItemNo.trim()) ?? null;
+  }
+
   async searchItems(query: string, limit = 3): Promise<NavItem[]> {
     const { items } = await this.read("items.json", ItemsFileSchema);
     return rankSimilarItems(query, items, limit);

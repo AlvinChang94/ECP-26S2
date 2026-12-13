@@ -272,4 +272,26 @@ describe("assessShipment and deriveShipmentStatus", () => {
   it("gives the same result for the same input", () => {
     expect(demo()).toEqual(demo());
   });
+
+  it("matches a vendor's own item code to Spectra's item through its Vendor Item No., so the quantities still line up", () => {
+    const run = (vendorItemNos?: Record<string, string>) =>
+      assessShipment({
+        direction: "inbound",
+        reference: "PO-1",
+        ordered: part("P-1", 100),
+        documents: [{ type: "vendor_invoice", values: { "lines[0].partNo": "P-1(EU", "lines[0].quantity": "100" } }],
+        pendingTypes: [],
+        received: part("P-1", 100),
+        dueAt: null,
+        now,
+        alertWindowHours: 48,
+        required: ["invoice"],
+        vendorItemNos,
+      });
+    // Without the mapping the vendor's code is a different part: the invoice "lists a part not on the PO".
+    expect(run().flags.map((flag) => flag.code)).toContain("INVOICE_PART_MISMATCH");
+    const mapped = run({ "P-1(EU": "P-1" });
+    expect(mapped.flags).toEqual([]);
+    expect(mapped.rows).toEqual([expect.objectContaining({ partNo: "P-1", ordered: 100, invoiced: 100, received: 100 })]);
+  });
 });

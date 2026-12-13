@@ -2,7 +2,7 @@
 // Who calls it: `npm test` (Vitest).
 // To extend: when a role gains or loses an area, change the expectation here in the same commit, so the change is deliberate.
 import { describe, expect, it } from "vitest";
-import { AREAS, type Area, areaForPath, areasFor, canOpen, canOpenPath, HOME_PATHS, seesAllMessages } from "./access";
+import { AREAS, type Area, areaForPath, areasFor, canActOnShipment, canOpen, canOpenPath, HOME_PATHS, seesAllMessages } from "./access";
 import type { StaffRole } from "./navision";
 
 const ROLES: StaffRole[] = ["sales", "product_manager", "approver", "finance", "purchase", "admin"];
@@ -62,5 +62,19 @@ describe("areaForPath", () => {
 
   it("a page outside the areas (sign-in, Janet's approval link) is open to every role", () => {
     for (const role of ROLES) expect(canOpenPath(role, "/approve/some-token")).toBe(true);
+  });
+});
+
+describe("canActOnShipment", () => {
+  it.each<[StaffRole, string, string | null, boolean]>([
+    ["purchase", "inbound", null, true],
+    ["purchase", "outbound", "ORD-1", true],
+    ["sales", "outbound", "ORD-1", true],
+    ["sales", "inbound", "ORD-1", true],
+    ["sales", "inbound", null, false],
+    ["finance", "outbound", "ORD-1", false],
+    ["admin", "inbound", null, false],
+  ])("%s on a %s shipment for order %s: %s", (role, direction, orderNo, expected) => {
+    expect(canActOnShipment(role, { direction, orderNo })).toBe(expected);
   });
 });

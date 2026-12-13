@@ -19,6 +19,8 @@ export const ItemSchema = z.object({
   purchasePrice: moneyText.nullable(),
   currency: z.string().length(3),
   stockQty: quantity.nullable(),
+  // The vendor's code for the item (Navision item card: "Vendor Item No."), when it differs from Spectra's.
+  vendorItemNo: z.string().min(1).nullable().optional(),
 });
 export const ItemsFileSchema = z.object({ _note: note, items: z.array(ItemSchema) });
 

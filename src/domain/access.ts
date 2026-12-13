@@ -89,3 +89,14 @@ export function canOpenPath(role: StaffRole, path: string): boolean {
   const area = areaForPath(path);
   return area === null || canOpen(role, area);
 }
+
+/**
+ * Who may act on one shipment (request a document, assign, resolve, correct a document). The purchase team always.
+ * A sales team member on outgoing shipments (their customers' goods), and on incoming ones only when the goods are for a
+ * customer order; an incoming shipment for Spectra's own stock is purchase work. Anyone with the area may still look.
+ */
+export function canActOnShipment(role: StaffRole, shipment: { direction: string; orderNo: string | null }): boolean {
+  if (role === "purchase") return true;
+  if (role !== "sales") return false;
+  return shipment.direction === "outbound" || shipment.orderNo !== null;
+}

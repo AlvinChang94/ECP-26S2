@@ -13,6 +13,11 @@ export type NavItem = {
   currency: string;
   /** Units in stock. Null = not known (for example when only documents, not a Navision export, are available). Never guessed. */
   stockQty: number | null;
+  /**
+   * The vendor's own code for this item, as on the item card's "Vendor Item No." in Navision (a vendor may print
+   * "AB1234X(EU" for Spectra's AB1234X). Lets a vendor invoice be matched to the vendor PO line.
+   */
+  vendorItemNo?: string | null;
 };
 
 export type NavCustomer = {

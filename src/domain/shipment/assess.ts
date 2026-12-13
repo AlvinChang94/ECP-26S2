@@ -287,6 +287,11 @@ export type ShipmentAssessmentInput = {
   now: Date;
   alertWindowHours: number;
   required?: RequiredDocumentKey[];
+  /**
+   * A vendor's own item codes mapped to Spectra's item numbers (Navision "Vendor Item No."), so "AB1234X(EU" on a
+   * vendor's invoice counts as Spectra's AB1234X on the vendor PO. Codes not listed are compared as printed.
+   */
+  vendorItemNos?: Record<string, string>;
 };
 
 export type ShipmentAssessment = { rows: ReconciliationRow[]; checklist: ChecklistItem[]; flags: Flag[] };
@@ -295,7 +300,9 @@ export type ShipmentAssessment = { rows: ReconciliationRow[]; checklist: Checkli
 export function assessShipment(input: ShipmentAssessmentInput): ShipmentAssessment {
   const linesOf = (type: DocumentType): QtyLine[] | null => {
     const documents = input.documents.filter((document) => document.type === type);
-    return documents.length === 0 ? null : documents.flatMap((document) => quantityLines(document.values));
+    if (documents.length === 0) return null;
+    const lines = documents.flatMap((document) => quantityLines(document.values));
+    return lines.map((line) => ({ ...line, partNo: input.vendorItemNos?.[line.partNo.trim()] ?? line.partNo }));
   };
   const quantities = reconcileQuantities({
     direction: input.direction,

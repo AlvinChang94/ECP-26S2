@@ -13,7 +13,8 @@ import { PdfViewer } from "@/components/PdfViewer";
 import { Timeline } from "@/components/Timeline";
 import { TypeBadge } from "@/components/TypeBadge";
 import { DOCUMENT_SPECS, DOCUMENT_TYPES, isDocumentType, LOW_CONFIDENCE_THRESHOLD } from "@/domain/documents";
-import { fieldLabel, lineKey } from "@/domain/fields";
+import { fieldLabel, findFieldSpec, lineKey } from "@/domain/fields";
+import { displayMoney, formatMoney, parseMoney } from "@/domain/money";
 import { formatDateTime } from "@/domain/time";
 import { listEntityTimeline } from "@/services/audit";
 import { getDeps } from "@/services/deps";
@@ -42,6 +43,12 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
   const typeAsParam = oneParam(searchParams.typeAs);
   const typeAs = typing && typeAsParam && isDocumentType(typeAsParam) ? typeAsParam : null;
   const typeAsSpec = typeAs ? DOCUMENT_SPECS[typeAs] : null;
+  /** Money is shown as an amount ("17.2000" as printed shows 17.20); the value as read stays stored unchanged. */
+  const shown = (key: string, value: string | null | undefined): string | null => {
+    if (value === null || value === undefined) return null;
+    const money = spec && findFieldSpec(spec, key)?.kind === "money" ? parseMoney(value) : null;
+    return money ? displayMoney(formatMoney(money)) : value;
+  };
   /** Rows offered for line items; more can be added afterwards on the PO review or shipment page. */
   const lineRows = [0, 1, 2, 3, 4];
   const sure = document.detectedType !== "unknown" && document.detectedConfidence >= LOW_CONFIDENCE_THRESHOLD * 100;
@@ -220,7 +227,7 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
                             field.key
                           )}
                         </td>
-                        <td>{values[field.key] ?? <span className="muted">not found</span>}</td>
+                        <td>{shown(field.key, values[field.key]) ?? <span className="muted">not found</span>}</td>
                         <td className="right muted">{field.value === null ? "" : `${Math.round(field.confidence * 100)}%`}</td>
                       </tr>
                     ))}

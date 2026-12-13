@@ -29,7 +29,6 @@ export default async function NavisionPage() {
     <>
       <PageHeader
         title="Mock Navision"
-        subtitle={`Plain JSON files in ${deps.config.navisionDir}. They are read on every request, so editing a file changes the app at once. Synthetic data only.`}
       />
 
       <div className="card">

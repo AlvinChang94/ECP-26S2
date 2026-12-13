@@ -26,7 +26,7 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
 
   return (
     <>
-      <PageHeader title="New SPR" subtitle="Enter a part number. Vendor and price are filled in from Navision; quantity and reason are yours to type.">
+      <PageHeader title="New SPR">
         <Link className="btn btn-secondary" href="/spr">
           Back to SPRs
         </Link>
@@ -113,7 +113,7 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
               </div>
               {orderNo ? (
                 <p className="muted small">
-                  Linked to customer order <span className="mono">{orderNo}</span>, whose PO lines are shown to the approver as evidence.
+                  Linked to customer order <span className="mono">{orderNo}</span>.
                 </p>
               ) : null}
               <div className="row">
@@ -124,7 +124,6 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
                   Save as draft
                 </button>
               </div>
-              <p className="muted small">Shaded = filled from Navision. White = typed by the product manager.</p>
             </form>
           ) : null}
         </div>

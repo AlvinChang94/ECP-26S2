@@ -60,7 +60,6 @@ export function SprFacts({ spr }: { spr: SprRow }) {
             <td className="muted">Sell price and margin</td>
             <td>
               {spr.currency} {displayMoney(spr.sellPrice)} · margin {marginPercent(spr.sellPrice, spr.unitPrice)}%{" "}
-              <span className="muted small">(optional figure, shown because SHOW_MARGIN is on)</span>
             </td>
           </tr>
         ) : null}

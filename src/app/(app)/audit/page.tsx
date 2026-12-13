@@ -20,7 +20,7 @@ export default async function AuditPage(props: PageProps<"/audit">) {
 
   return (
     <>
-      <PageHeader title="Audit log" subtitle="Every change, override, approval and reminder: who, when, old value, new value and reason." />
+      <PageHeader title="Audit log" />
       <form method="get" className="card row">
         <select name="entityType" defaultValue={entityType} aria-label="Kind of record">
           <option value="">All records</option>

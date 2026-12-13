@@ -32,7 +32,6 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
     <>
       <PageHeader
         title="Order dashboard"
-        subtitle="Every order in one place: where it stands, who acts next, what holds it up. Nothing is typed in here; it all comes from the other screens."
       />
 
       <div className="grid-4" style={{ marginBottom: 16 }}>
@@ -184,10 +183,6 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
             ) : null}
           </tbody>
         </table>
-        <p className="muted small" style={{ padding: "0 16px 12px" }}>
-          Each order&apos;s tasks, with who they are assigned to, are listed on its page. The promised ship date is the date a sales team member agreed with the customer;
-          &quot;at risk&quot; means the order is blocked, or is still not ready {deps.config.shipDateAlertDays} days before that date.
-        </p>
       </div>
     </>
   );

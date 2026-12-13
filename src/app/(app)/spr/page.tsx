@@ -29,7 +29,7 @@ export default async function SprListPage(props: PageProps<"/spr">) {
 
   return (
     <>
-      <PageHeader title="SPRs" subtitle="Sales Purchase Requisitions: raised by a product manager from a part number, decided by Janet through a signed link.">
+      <PageHeader title="SPRs">
         {canRaise ? (
           <Link className="btn" href="/spr/new">
             New SPR
@@ -43,8 +43,8 @@ export default async function SprListPage(props: PageProps<"/spr">) {
         <div className="card row" data-testid="approver-availability">
           <span>
             {away
-              ? `You are marked as away: new SPRs go to ${standIn?.name ?? "the stand-in"}, and waiting ones move at their next reminder.`
-              : `You receive new SPRs. Going on leave? Mark yourself as away and they go to ${standIn?.name ?? "the stand-in"} instead.`}
+              ? `You are away: new SPRs go to ${standIn?.name ?? "the stand-in"}.`
+              : "You receive new SPRs."}
           </span>
           <form action={setAwayAction}>
             <input type="hidden" name="away" value={away ? "false" : "true"} />
@@ -77,7 +77,7 @@ export default async function SprListPage(props: PageProps<"/spr">) {
             {suggestions.length === 0 ? (
               <tr>
                 <td colSpan={7} className="muted">
-                  No shortages: stock covers every open order.
+                  No shortages.
                 </td>
               </tr>
             ) : null}

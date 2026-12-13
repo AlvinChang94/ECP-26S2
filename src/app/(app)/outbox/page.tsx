@@ -23,14 +23,7 @@ export default async function OutboxPage(props: PageProps<"/outbox">) {
 
   return (
     <>
-      <PageHeader
-        title="Outbox"
-        subtitle={
-          everything
-            ? "Every message the system sent by email or chat, to anyone. On AWS, emails also go out through Amazon SES."
-            : `Messages addressed to ${persona.name}. Messages for other people are only visible to them and to the IT administrator.`
-        }
-      />
+      <PageHeader title="Outbox" />
       <Notices messages={readMessages(searchParams)} />
       <form method="get" className="card row">
         <label htmlFor="type" style={{ margin: 0 }}>

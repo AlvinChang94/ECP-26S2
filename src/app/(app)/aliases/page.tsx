@@ -19,7 +19,6 @@ export default async function AliasesPage(props: PageProps<"/aliases">) {
     <>
       <PageHeader
         title="Alias memory"
-        subtitle="Part numbers customers write differently from Navision. Remembered when a person fixes one; suggested next time; never applied automatically."
       />
       <Notices messages={readMessages(searchParams)} />
       <div className="card card-tight">
@@ -38,7 +37,7 @@ export default async function AliasesPage(props: PageProps<"/aliases">) {
             {aliases.length === 0 ? (
               <tr>
                 <td colSpan={6} className="muted">
-                  Nothing remembered yet. Fix a part number on a PO and tick &quot;Remember this fix&quot;.
+                  Nothing remembered yet.
                 </td>
               </tr>
             ) : null}

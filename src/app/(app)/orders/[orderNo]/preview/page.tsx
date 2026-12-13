@@ -172,11 +172,6 @@ export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/pr
               <button className={cancelling ? "btn btn-danger" : "btn"} type="submit" disabled={!preview.ready || !isSales} data-testid="approve-button">
                 {cancelling ? `Confirm cancellation as ${persona.name}` : `Approve and export as ${persona.name}`}
               </button>
-              <p className="muted small">
-                {cancelling
-                  ? "Your name, the time and the reason are recorded in the audit log."
-                  : "Approval writes exactly the file shown here. Your name and the time are recorded in the audit log. If the order changes after this page was opened, approval is refused and you are asked to look again."}
-              </p>
             </form>
           </div>
         </div>

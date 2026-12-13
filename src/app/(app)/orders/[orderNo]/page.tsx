@@ -142,7 +142,6 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                 <span className="readonly-value" data-testid="customer-update">
                   {overview.customerUpdate}
                 </span>
-                <div className="muted small">Written from a fixed template. Copy it into your reply; nothing is sent from here.</div>
               </td>
             </tr>
           </tbody>
@@ -250,11 +249,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                   </tr>
                 </tbody>
               </table>
-            ) : (
-              <p className="muted" style={{ padding: 16 }}>
-                This order is still a draft. It reaches Navision only after a sales team member approves the export preview.
-              </p>
-            )}
+            ) : null}
           </div>
 
           {fulfilment ? (

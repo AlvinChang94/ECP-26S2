@@ -1,6 +1,6 @@
 // What: draws a proforma invoice (PI) as a PDF from already-approved order data.
 // Who calls it: the PI download route (story 2) and the sample-data generator (sample PI documents).
-// To extend: change the layout here. Bank details are deliberately not printed: the real ones live in Navision.
+// To extend: change the layout here. Long values wrap within their column (PdfWriter.wrap); bank details live in Navision and are not printed.
 import { displayMoney } from "@/domain/money";
 import { PdfWriter } from "./pdfWriter";
 
@@ -21,18 +21,27 @@ export async function renderProformaInvoice(data: ProformaInvoiceData, footer: s
   pdf.text(pdf.left, 48, data.sellerName, { size: 14, bold: true });
   pdf.text(330, 48, "PROFORMA INVOICE", { size: 16, bold: true });
 
-  pdf.labelValue(pdf.left, 100, "PI Number", data.piNumber);
-  pdf.labelValue(330, 100, "PI Date", data.piDate);
-  pdf.labelValue(pdf.left, 116, "Customer", data.customerName);
-  pdf.labelValue(330, 116, "PO Reference", data.poNumber);
-  pdf.labelValue(pdf.left, 132, "Currency", data.currency);
-  pdf.labelValue(330, 132, "Payment terms", data.paymentTerms);
+  // Two columns of "Label: value". A long value (a customer's full company name) wraps within its half and pushes the next row down.
+  const rows: [string, string, string, string][] = [
+    ["PI Number", data.piNumber, "PI Date", data.piDate],
+    ["Customer", data.customerName, "PO Reference", data.poNumber],
+    ["Currency", data.currency, "Payment terms", data.paymentTerms],
+  ];
+  let y = 100;
+  for (const [leftLabel, leftValue, rightLabel, rightValue] of rows) {
+    const leftLines = pdf.labelValue(pdf.left, y, leftLabel, leftValue, 110, 330 - pdf.left - 110 - 8);
+    const rightLines = pdf.labelValue(330, y, rightLabel, rightValue, 110, pdf.right - 330 - 110);
+    y += 16 + (Math.max(leftLines, rightLines) - 1) * 12;
+  }
 
+  // The part number column grows to fit the longest part number (Spectra's run to 21 characters); the description gives way.
+  const widestPart = Math.max(0, ...data.lines.map((line) => pdf.widthOf(line.itemNo, 9)));
+  const partWidth = Math.max(90, Math.ceil(widestPart) + 12);
   const bottom = pdf.table(
-    176,
+    y + 28,
     [
-      { header: "Part No", width: 90 },
-      { header: "Description", width: 215 },
+      { header: "Part No", width: partWidth },
+      { header: "Description", width: 215 - (partWidth - 90) },
       { header: "Qty", width: 55 },
       { header: "Unit Price", width: 70 },
       { header: "Amount", width: 69 },
@@ -46,9 +55,5 @@ export async function renderProformaInvoice(data: ProformaInvoiceData, footer: s
     ]),
   );
   pdf.labelValue(330, bottom + 6, "Total", displayMoney(data.totalAmount));
-  pdf.text(pdf.left, bottom + 44, "Bank details: taken from Navision in the real system. Not part of this proof of concept.", {
-    size: 9,
-    grey: true,
-  });
   return pdf.save();
 }

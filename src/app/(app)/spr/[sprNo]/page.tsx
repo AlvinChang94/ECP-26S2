@@ -9,7 +9,6 @@ import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { SprEvidencePanel, SprFacts, SprStatusBadge } from "@/components/spr/SprFacts";
-import { Stub } from "@/components/Stub";
 import { Timeline } from "@/components/Timeline";
 import { formatDateTime, hoursBetween } from "@/domain/time";
 import { listEntityTimeline } from "@/services/audit";
@@ -91,8 +90,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                   <p className="muted small">The newest approval link works until {formatDateTime(linkOpenUntil)}.</p>
                 ) : (
                   <div className="notice notice-error" role="alert" data-testid="links-expired">
-                    Every approval link has expired and nobody has decided. Nothing happens by itself from here: send a new link, or contact{" "}
-                    {spr.assignedTo} directly.
+                    Every approval link has expired with no decision.
                   </div>
                 )}
                 <form action={resendLinkAction}>
@@ -111,12 +109,6 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                 </p>
                 <p>Remarks: {spr.decisionRemarks ?? "(none)"}</p>
               </div>
-            ) : null}
-            {spr.status === "Approved" ? (
-              <Stub>
-                Vendor PO: not created. After approval the SPR is only an approved SPR. Preparing a vendor PO draft for a person to approve before it is
-                exported to Navision is a next step, not part of this proof of concept.
-              </Stub>
             ) : null}
           </div>
 
@@ -143,9 +135,6 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                   ))}
                 </tbody>
               </table>
-              <p className="muted small" style={{ padding: "0 16px 12px" }}>
-                Reminders run when someone presses &quot;Run due jobs&quot; or moves the demo clock. In AWS a schedule does this.
-              </p>
             </div>
           ) : null}
         </div>
@@ -170,7 +159,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                   {message.toName === persona.name || message.toAddress === persona.email ? (
                     <MessageBody text={message.body} />
                   ) : (
-                    <p className="muted">Only {message.toName} can read this message (it may hold a signed approval link).</p>
+                    <p className="muted">Only {message.toName} can read this message.</p>
                   )}
                 </div>
               </details>

@@ -62,10 +62,6 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
           ) : (
             <div className="card">
               <h2>No proof of payment yet</h2>
-              <p className="muted">
-                Customers usually send proof by WhatsApp or email. Import it from the Inbox and confirm its type as &quot;Proof of payment&quot;: it is then matched to
-                the proforma invoice by its reference and shown here.
-              </p>
             </div>
           )}
         </div>
@@ -104,7 +100,7 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
               </table>
             ) : (
               <p className="muted" style={{ padding: 16 }}>
-                This order has not been exported yet, so there is no proforma invoice to pay.
+                Not exported yet: no proforma invoice.
               </p>
             )}
           </div>
@@ -186,9 +182,6 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
             ) : invoice ? (
               <form action={confirmPaidAction} className="stack">
                 <input type="hidden" name="orderNo" value={orderNo} />
-                <p className="muted">
-                  The system never marks an order as paid by itself. Check your bank, then confirm. The warehouse is notified as soon as you do.
-                </p>
                 {detail.needsReason ? (
                   <div className="notice notice-warning">
                     {proofs.length === 0
@@ -227,7 +220,7 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                     <input type="hidden" name="messageId" value={message.id} />
                     <span className="badge badge-warning">Draft: review before sending</span>
                     <div className="muted small">
-                      To {message.toName} ({message.toAddress}), drafted {formatDateTime(message.createdAt)} from the template
+                      To {message.toName} ({message.toAddress}), drafted {formatDateTime(message.createdAt)}
                     </div>
                     <div className="field">
                       <label htmlFor={`subject-${message.id}`}>Subject</label>

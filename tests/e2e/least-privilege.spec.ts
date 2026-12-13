@@ -25,7 +25,7 @@ test.describe("Least privilege and system settings", () => {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(successNotice(page)).toContainText("Saved");
     await expect(page.getByTestId("email-sender")).toContainText("demo-sender@example.org");
-    await expect(page.getByTestId("email-sender")).toContainText("Changed in the app");
+    await expect(page.getByRole("button", { name: "Use the stack's addresses again" })).toBeVisible();
 
     // Each person's email can go to its own inbox; the stand-in is listed, and blank means the receiving inbox.
     await expect(page.getByTestId("route-marcus.lee@spectra.example")).toContainText("stand-in");

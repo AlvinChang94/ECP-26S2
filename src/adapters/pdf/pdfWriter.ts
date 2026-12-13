@@ -57,10 +57,47 @@ export class PdfWriter {
     });
   }
 
-  /** Draws "Label:" and its value on one line. The value starts `gap` points right of x. */
-  labelValue(x: number, y: number, label: string, value: string, gap = 110): void {
+  /** How wide `value` is when drawn at this size, in points. */
+  widthOf(value: string, size = 10, bold = false): number {
+    return (bold ? this.bold : this.regular).widthOfTextAtSize(value, size);
+  }
+
+  /**
+   * Splits text into lines no wider than maxWidth, breaking between words. A single word wider than the line
+   * (a long part number) is broken between characters. Text that fits is returned unchanged, as one line.
+   */
+  wrap(value: string, maxWidth: number, size = 10): string[] {
+    if (this.widthOf(value, size) <= maxWidth) return [value];
+    const lines: string[] = [];
+    let line = "";
+    for (const word of value.split(/\s+/).filter(Boolean)) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (this.widthOf(candidate, size) <= maxWidth) {
+        line = candidate;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = word;
+      while (this.widthOf(line, size) > maxWidth) {
+        let cut = line.length - 1;
+        while (cut > 1 && this.widthOf(line.slice(0, cut), size) > maxWidth) cut--;
+        lines.push(line.slice(0, cut));
+        line = line.slice(cut);
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+
+  /**
+   * Draws "Label:" and its value. The value starts `gap` points right of x and wraps within maxWidth (when given).
+   * Returns how many lines the value took, so the caller can move the next row down.
+   */
+  labelValue(x: number, y: number, label: string, value: string, gap = 110, maxWidth?: number): number {
     this.text(x, y, `${label}:`, { bold: true });
-    this.text(x + gap, y, value);
+    const lines = maxWidth ? this.wrap(value, maxWidth) : [value];
+    lines.forEach((line, index) => this.text(x + gap, y + index * 12, line));
+    return lines.length;
   }
 
   rule(y: number): void {
@@ -74,7 +111,8 @@ export class PdfWriter {
 
   /**
    * Draws a table with a header row. Every cell is left-aligned at its column's x position,
-   * which keeps the layout easy to read back. Returns the y position below the last row.
+   * which keeps the layout easy to read back. A cell wider than its column wraps onto more lines and the row grows;
+   * rows that fit are drawn exactly as before. Returns the y position below the last row.
    */
   table(yTop: number, columns: TableColumn[], rows: string[][], rowHeight = 18): number {
     let x = MARGIN;
@@ -87,8 +125,10 @@ export class PdfWriter {
     this.rule(yTop + 14);
     let y = yTop + 20;
     for (const row of rows) {
-      row.forEach((cell, index) => this.text(starts[index], y, cell, { size: 9 }));
-      y += rowHeight;
+      // 6 points between columns, so a wrapped cell never touches the next one.
+      const cells = row.map((cell, index) => this.wrap(cell, columns[index].width - 6, 9));
+      cells.forEach((lines, index) => lines.forEach((line, lineIndex) => this.text(starts[index], y + lineIndex * 11, line, { size: 9 })));
+      y += rowHeight + (Math.max(...cells.map((lines) => lines.length)) - 1) * 11;
     }
     this.rule(y - 2);
     return y + 6;

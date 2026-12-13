@@ -81,11 +81,7 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
                 The reader is not sure what this document is. Choose the type; nothing happens with the document until you do.
               </div>
             ) : null}
-            {!confirmed ? (
-              <p className="muted" style={{ marginTop: 10 }}>
-                The type is only a proposal. Confirm or change it; until then this document changes nothing else in the system.
-              </p>
-            ) : (
+            {!confirmed ? null : (
               <p style={{ marginTop: 10 }}>
                 Confirmed by {document.confirmedBy} on {formatDateTime(document.confirmedAt)}.{" "}
                 {routedHref ? (
@@ -118,7 +114,7 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
             <div className="card-title">What was read {spec ? `(as ${spec.label})` : ""}</div>
             {fields.length === 0 ? (
               <p className="muted" style={{ padding: 16 }}>
-                Nothing was read yet. Choose the type above and the document is read for that type.
+                Nothing read yet.
               </p>
             ) : (
               <table className="table">

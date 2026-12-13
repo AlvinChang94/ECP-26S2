@@ -35,7 +35,6 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
     <>
       <PageHeader
         title="Receipts and shipments"
-        subtitle="Per shipment: do the invoice, packing list and received quantities agree, and are the required documents in before the due date?"
       />
       <Notices messages={readMessages(searchParams)} />
 
@@ -117,7 +116,7 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
             {shipments.length === 0 ? (
               <tr>
                 <td colSpan={8} className="muted">
-                  No shipment is tracked yet. A shipment appears here when its first document is confirmed in the Inbox, or when you start tracking it below.
+                  No shipments tracked yet.
                 </td>
               </tr>
             ) : null}
@@ -128,9 +127,6 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
       {unmatched.length > 0 ? (
         <div className="card" data-testid="unmatched-documents">
           <h2>Documents that match no shipment</h2>
-          <p className="muted">
-            The system does not guess. Type the vendor PO number or the order number the document belongs to, and it is linked with your name in the audit log.
-          </p>
           {unmatched.map((entry) => (
             <FlagCard key={entry.document.id} flag={{ ...entry.flag, decision: null }}>
               <form action={linkDocumentAction} className="row" style={{ alignItems: "flex-end" }}>
@@ -155,10 +151,6 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
 
       <div className="card">
         <h2>Track a shipment before its documents arrive</h2>
-        <p className="muted">
-          Enter a vendor PO number from Navision (a purchase) or an order number (a sale). Its required documents are then checked against the due date even if
-          nothing has been received yet.
-        </p>
         <form action={trackShipmentAction} className="row" style={{ alignItems: "flex-end" }}>
           <div className="field">
             <label htmlFor="track-reference">Vendor PO or order number</label>
@@ -173,10 +165,6 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
         {!canAct ? <p className="muted small">Only the purchase team or a sales team member can do this. You are signed in as {persona.name}.</p> : null}
       </div>
 
-      <p className="muted small">
-        OrderFlow compares what the documents and Navision say and alerts people before a due date. It cannot stop a wrong quantity being entered in Navision, and
-        it never changes a quantity or closes a finding by itself.
-      </p>
     </>
   );
 }

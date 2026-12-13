@@ -32,7 +32,7 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
 
   return (
     <>
-      <PageHeader title="Inbox and upload" subtitle="PDFs arrive by email, WhatsApp or upload. The system reads them and proposes a type; a person confirms it." />
+      <PageHeader title="Inbox and upload" />
       <Notices messages={readMessages(searchParams)} />
 
       <div className="grid-2">
@@ -95,7 +95,7 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
             <div className="field">
               <label htmlFor="type">Document type</label>
               <select id="type" name="type" defaultValue="">
-                <option value="">Detect automatically (you confirm it afterwards)</option>
+                <option value="">Detect automatically</option>
                 {DOCUMENT_TYPES.map((type) => (
                   <option key={type} value={type}>
                     {DOCUMENT_SPECS[type].label}
@@ -127,7 +127,7 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
             {documents.length === 0 ? (
               <tr>
                 <td colSpan={6} className="muted">
-                  No documents yet. Import the inbox or upload a PDF.
+                  No documents yet.
                 </td>
               </tr>
             ) : null}

@@ -53,7 +53,7 @@ export function FlagActions({ orderNo, flag, canEdit, suggestedShipDate, suggest
               <input type="checkbox" name="remember" defaultChecked /> Remember this fix for next time
             </label>
           ) : null}
-          {flag.suggestion.source === "alias_memory" ? <span className="muted small">Suggested from the alias memory. You decide.</span> : null}
+          {flag.suggestion.source === "alias_memory" ? <span className="muted small">From the alias memory</span> : null}
         </form>
       ) : null}
 
@@ -111,7 +111,6 @@ export function FlagActions({ orderNo, flag, canEdit, suggestedShipDate, suggest
             <button className="btn btn-small" type="submit">
               Propose customer card
             </button>
-            <p className="muted small">Nothing is created now. The card appears in the export preview and is written only when you approve it.</p>
           </form>
         </details>
       ) : null}

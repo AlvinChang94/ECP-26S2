@@ -13,7 +13,7 @@ function shown(value: string | null): string {
 export function FieldHistory({ orderNo, spec, edits, canEdit }: { orderNo: string; spec: DocumentTypeSpec; edits: FieldEdit[]; canEdit: boolean }) {
   const fields = [...new Set(edits.map((edit) => edit.field))];
   if (fields.length === 0) {
-    return <p className="muted">No value has been changed. Everything is as it was read from the PDF.</p>;
+    return <p className="muted">No changes.</p>;
   }
   return (
     <div className="stack">

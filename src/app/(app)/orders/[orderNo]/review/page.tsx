@@ -120,7 +120,6 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
                 <span className="badge badge-ok">Nothing blocks the export</span>
               )}
               {warnings.length > 0 ? <span className="badge badge-warning">{warnings.length} to review</span> : null}
-              <span className="muted small">Checked against Navision just now. Nothing is changed for you.</span>
             </div>
             {flags.length === 0 ? (
               <p className="muted" style={{ marginTop: 8 }}>
@@ -289,7 +288,6 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
                         <button className="btn btn-danger btn-small" type="submit">
                           Remove line {line.index + 1}
                         </button>
-                        <span className="muted small">A removed line stays visible, struck through, and can be restored with Undo.</span>
                       </form>
                     </details>
                   ))}

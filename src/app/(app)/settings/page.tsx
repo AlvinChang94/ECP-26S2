@@ -18,20 +18,16 @@ const STATUS_TEXT: Record<AddressSetting["status"], { label: string; className: 
   unknown: { label: "Could not check", className: "badge badge-warning" },
 };
 
-function AddressRow(props: { title: string; explanation: string; setting: AddressSetting; canVerify: boolean; testId: string }) {
+function AddressRow(props: { title: string; setting: AddressSetting; canVerify: boolean; testId: string }) {
   const { setting } = props;
   const status = STATUS_TEXT[setting.status];
   return (
     <tr data-testid={props.testId}>
       <td>
         <strong>{props.title}</strong>
-        <div className="muted small">{props.explanation}</div>
       </td>
       <td className="mono">
         {setting.address ?? <span className="muted">none</span>}
-        <div className="muted small">
-          {setting.changedInApp ? `Changed in the app (the stack says ${setting.fromStack ?? "nothing"})` : "From the AWS stack"}
-        </div>
       </td>
       <td>
         <span className={status.className}>{status.label}</span>
@@ -63,18 +59,8 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
     <>
       <PageHeader
         title="Email settings"
-        subtitle="Which address the system's emails come from, and which inbox receives them. A change applies to the next email; no redeploy."
       />
       <Notices messages={readMessages(searchParams)} />
-
-      {!ses ? (
-        <div className="card">
-          <p className="muted" style={{ margin: 0 }}>
-            This computer does not send email: every message only goes to the Outbox. The addresses below are used on the AWS app, where Amazon SES sends the
-            emails. You can still save them here, for this computer&apos;s database.
-          </p>
-        </div>
-      ) : null}
 
       <div className="card card-tight">
         <table className="table">
@@ -89,14 +75,12 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
           <tbody>
             <AddressRow
               title="Sender"
-              explanation="Every email comes from this address. SES sends only from verified addresses."
               setting={settings.sender}
               canVerify={ses}
               testId="email-sender"
             />
             <AddressRow
               title="Receiving inbox"
-              explanation="While SES is in its sandbox, every email goes here instead of the real recipient (whose name is at the top of the email)."
               setting={settings.recipient}
               canVerify={ses}
               testId="email-recipient"
@@ -146,9 +130,6 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
             <button className="btn" type="submit">
               Save who receives what
             </button>
-            <span className="muted small">
-              Blank: the receiving inbox. Several people may share one inbox. Customers and vendors always use the receiving inbox.
-            </span>
           </div>
         </form>
         {ses
@@ -167,8 +148,7 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
           : null}
       </div>
 
-      <div className="grid-2">
-        <div className="card">
+      <div className="card">
           <h2>Change the addresses</h2>
           <form action={saveEmailSettingsAction} className="stack">
             <div className="field">
@@ -183,27 +163,14 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
               Save
             </button>
           </form>
-        </div>
-        <div className="card">
-          <h2>Good to know</h2>
-          <ul className="muted">
-            <li>A new address needs one click on the link Amazon SES emails to it. Until then, emails from or to it fail, and the Outbox says why.</li>
-            <li>Every change is in the audit log, with the old and the new address.</li>
-            <li>A demo reset keeps these settings.</li>
-            <li>
-              Addresses verified from this page are not part of the CloudFormation stack. Do not later put one of them in the stack&apos;s SenderEmail or
-              DemoInbox: the stack would fail because the address already exists in SES.
-            </li>
-          </ul>
           {settings.sender.changedInApp || settings.recipient.changedInApp ? (
-            <form action={revertToStackAddressesAction}>
+            <form action={revertToStackAddressesAction} style={{ marginTop: 12 }}>
               <button className="btn btn-secondary" type="submit">
                 Use the stack&apos;s addresses again
               </button>
             </form>
           ) : null}
         </div>
-      </div>
     </>
   );
 }

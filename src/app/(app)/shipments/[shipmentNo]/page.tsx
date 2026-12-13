@@ -176,8 +176,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
             .filter((entry) => entry.type === "goods_receipt")
             .map((entry) => (
               <p className="muted small" style={{ padding: "0 16px" }} key={entry.document.id}>
-                Also on file: goods receipt note <Link href={`/documents/${entry.document.id}`}>{entry.document.fileName}</Link> (evidence only; received quantities come
-                from Navision).
+                Also on file: goods receipt note <Link href={`/documents/${entry.document.id}`}>{entry.document.fileName}</Link>.
               </p>
             ))}
         </div>
@@ -222,10 +221,6 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
         {notes.map((flag) => (
           <FlagCard key={flag.fingerprint} flag={flag} />
         ))}
-        <p className="muted small">
-          A finding stays open until a person records what was decided. If the quantities change, or a missing document passes its due date, that is a new finding and
-          needs a new decision. OrderFlow detects and alerts; it does not correct quantities or stop a shipment.
-        </p>
         {!canAct ? <p className="muted small">Only the purchase team or a sales team member can act here. You are signed in as {persona.name}.</p> : null}
       </div>
 

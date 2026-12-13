@@ -36,7 +36,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
 
   return (
     <>
-      <PageHeader title="Payments" subtitle="Which orders are paid, which are waiting, and which vendor payments are coming up. Only Finance confirms that money arrived." />
+      <PageHeader title="Payments" />
       <Notices messages={readMessages(searchParams)} />
 
       <div className="grid-4" style={{ marginBottom: 16 }}>
@@ -89,7 +89,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
             {board.rows.length === 0 ? (
               <tr>
                 <td colSpan={8} className="muted">
-                  No exported orders yet. An order appears here once its export to Navision is approved.
+                  No exported orders yet.
                 </td>
               </tr>
             ) : null}
@@ -215,9 +215,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
                 </td>
                 <td className="small">
                   {payment.remindersWritten.length === 0 ? (
-                    <span className="muted">
-                      none yet (written {deps.config.vendorPaymentReminderDays.join(" and ")} days before the due date, when due jobs run)
-                    </span>
+                    <span className="muted">none yet</span>
                   ) : (
                     payment.remindersWritten.map((reminder) => (
                       <div key={reminder.daysBefore}>
@@ -230,9 +228,6 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
             ))}
           </tbody>
         </table>
-        <p className="muted small" style={{ padding: "0 16px 12px" }}>
-          From the purchase orders in Navision. Paying a vendor happens in Navision or the bank, not here; this list and its reminders only make sure it is not forgotten.
-        </p>
       </div>
     </>
   );

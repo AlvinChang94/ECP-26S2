@@ -69,7 +69,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           {/* Says which data is on screen (docs/DATA_SOURCES.md): Spectra's sample documents, or the made-up demo. */}
           <span className="badge badge-neutral" title={deps.config.dataPack === "spectra" ? "Fabricated documents say FABRICATED; assumed Navision values are listed in data/spectra/PROVENANCE.md." : undefined}>
             {{
-              spectra: "Demo workspace · Spectra's sample documents (some values assumed)",
+              spectra: "Demo workspace (some values assumed)",
               "spectra-originals": "Presentation workspace · Original Spectra documents",
               synthetic: "Demo workspace · synthetic sample data only",
             }[deps.config.dataPack]}

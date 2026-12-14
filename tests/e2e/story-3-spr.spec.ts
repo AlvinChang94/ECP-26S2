@@ -2,7 +2,7 @@
 // Who calls it: `npm run test:e2e`.
 // To extend: the approver has no login. She is played by opening the link from the Outbox in a second browser context without a persona.
 import { expect, test } from "@playwright/test";
-import { signInAs } from "./helpers";
+import { successNotice, signInAs } from "./helpers";
 
 test.describe("Story 3: SPR from a part number, approved through a signed link", () => {
   test("happy path: Navision fills in vendor and price, Janet approves from the link, the requester sees the decision", async ({ page, browser }) => {
@@ -72,5 +72,27 @@ test.describe("Story 3: SPR from a part number, approved through a signed link",
 
     await page.goto("/spr/SPR-0004");
     await expect(page.getByTestId("spr-status")).toContainText("Submitted");
+  });
+
+  test("Janet picks her leave days; Priya sees them; Janet removes them again", async ({ page }) => {
+    await signInAs(page, "janet");
+    await page.goto("/spr");
+    const leave = page.getByTestId("approver-leave");
+    // Dates far after the demo clock, so the test holds whatever the clock buttons did before it.
+    await leave.locator("input[name=from]").fill("2027-01-04");
+    await leave.locator("input[name=to]").fill("2027-01-05");
+    await leave.getByRole("button", { name: "Add leave" }).click();
+    await expect(successNotice(page)).toContainText("Your leave is planned");
+    await expect(leave).toContainText("4 Jan 2027");
+
+    await signInAs(page, "priya");
+    await page.goto("/spr");
+    await expect(page.getByTestId("approver-leave")).toContainText("4 Jan 2027");
+
+    await signInAs(page, "janet");
+    await page.goto("/spr");
+    await page.getByTestId("approver-leave").getByRole("row", { name: /4 Jan 2027/ }).getByRole("button", { name: "Remove" }).click();
+    await expect(successNotice(page)).toContainText("That leave was removed");
+    await expect(page.getByTestId("approver-leave")).not.toContainText("4 Jan 2027");
   });
 });

@@ -1,5 +1,5 @@
 // What: integration tests for story 3 after the hand-over: the stand-in's 96-hour reminder, the notice to the requester when every
-//       approval link has expired (and again after a link sent anew expires), and the approver's own "I am away" switch.
+//       approval link has expired (and again after a link sent anew expires), the approver's own "I am away" switch, and the leave days she picks in the app.
 // Who calls it: `npm test`.
 // To extend: a new step after the hand-over gets a case here; decisions still stop everything (tests/invariants/reminders-stop-after-decision.test.ts).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,12 +7,15 @@ import type { Actor } from "@/domain/audit";
 import { runDueJobs } from "@/services/jobs";
 import { listOutbox } from "@/services/outbox";
 import {
+  addApproverLeave,
   createSpr,
   decideSpr,
   getSpr,
   isApproverAway,
   latestApprovalTokenFromOutbox,
+  listApproverLeave,
   openLinkUntil,
+  removeApproverLeave,
   resendApprovalLink,
   setApproverAway,
   submitSpr,
@@ -139,5 +142,47 @@ describe("the approver's own 'I am away' switch", () => {
       ["Janet", "away"],
       ["Janet", "available"],
     ]);
+  });
+});
+
+describe("leave days the approver picks in the app", () => {
+  // The test clock starts on Monday 16 Nov 2026, 09:00 Singapore time.
+  it("only Janet can plan them; on those days new SPRs go to the stand-in, and the day after they come to her again", async () => {
+    await expect(addApproverLeave(workspace.deps, PRIYA, { from: "2026-11-17", to: "2026-11-18" })).rejects.toThrow("Only Janet can plan her leave");
+    await expect(addApproverLeave(workspace.deps, JANET, { from: "2026-11-18", to: "2026-11-17" })).rejects.toThrow(/before the first day/);
+    await expect(addApproverLeave(workspace.deps, JANET, { from: "2026-11-01", to: "2026-11-13" })).rejects.toThrow(/already ended/);
+
+    await addApproverLeave(workspace.deps, JANET, { from: "2026-11-17", to: "2026-11-18" });
+    expect(await listApproverLeave(workspace.deps)).toEqual([{ from: "2026-11-17", to: "2026-11-18" }]);
+    const audit = await workspace.deps.db.auditEvent.findFirstOrThrow({ where: { action: "approver_leave_changed" } });
+    expect(audit).toMatchObject({ actorName: "Janet", newValue: "2026-11-17 to 2026-11-18" });
+
+    // Today is not a leave day: the SPR comes to Janet.
+    expect((await getSpr(workspace.deps, await submitted())).assignedTo).toBe("Janet");
+
+    // Tomorrow is: a new SPR goes straight to Marcus, with the reason.
+    workspace.clock.advanceHours(24);
+    const onLeave = await getSpr(workspace.deps, await submitted());
+    expect([onLeave.assignedTo, onLeave.routingNote]).toEqual(["Marcus Lee", "Janet is on planned leave from 17 Nov 2026 to 18 Nov 2026, so this SPR comes to Marcus Lee as the stand-in."]);
+
+    // After the last day she gets new SPRs again.
+    workspace.clock.advanceHours(48);
+    expect((await getSpr(workspace.deps, await submitted())).assignedTo).toBe("Janet");
+  });
+
+  it("moves an SPR already waiting for Janet to the stand-in at its next reminder once her leave starts", async () => {
+    const waiting = await submitted();
+    await addApproverLeave(workspace.deps, JANET, { from: "2026-11-17", to: "2026-11-20" });
+    await pass(24);
+    expect((await getSpr(workspace.deps, waiting)).assignedTo).toBe("Marcus Lee");
+  });
+
+  it("lets Janet remove leave she entered; leave from Navision is not hers to remove here", async () => {
+    await addApproverLeave(workspace.deps, JANET, { from: "2026-11-16", to: "2026-11-16" });
+    expect((await getSpr(workspace.deps, await submitted())).assignedTo).toBe("Marcus Lee");
+    await removeApproverLeave(workspace.deps, JANET, { from: "2026-11-16", to: "2026-11-16" });
+    expect(await listApproverLeave(workspace.deps)).toEqual([]);
+    expect((await getSpr(workspace.deps, await submitted())).assignedTo).toBe("Janet");
+    await expect(removeApproverLeave(workspace.deps, JANET, { from: "2026-12-21", to: "2026-12-31" })).rejects.toThrow(/not planned in the app/);
   });
 });

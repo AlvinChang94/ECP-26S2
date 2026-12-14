@@ -12,8 +12,9 @@ import { buildSprApprovalRequest, buildSprDecision, buildSprEscalation, buildSpr
 import { toCustomerPo } from "@/domain/po/types";
 import { createApprovalToken, verifyApprovalToken } from "@/domain/spr/approvalLink";
 import { chooseAssignee, nextSprStatus, planReminders, type ReminderStep, type SprStatus, validateAppealReason, validateSprDraft } from "@/domain/spr/stateMachine";
+import { validateLeavePeriod } from "@/domain/spr/leave";
 import { type DemandLine, type SprSuggestion, suggestSprs } from "@/domain/spr/suggestions";
-import { addHours, formatDateTime, hoursBetween } from "@/domain/time";
+import { addHours, businessDate, formatDate, formatDateTime, hoursBetween } from "@/domain/time";
 import { recordAudit } from "./audit";
 import { nextReference } from "./counters";
 import type { Deps } from "./deps";
@@ -21,21 +22,21 @@ import { loadDocument } from "./documents";
 import { requireThat, UserError } from "./errors";
 import { getFulfilment } from "./fulfilment";
 
-/** The part of a scheduled job the SPR handlers need (the full type lives in jobs.ts). */
+/** part of a scheduled job SPR handlers need full type is in jobs.ts). */
 type SprJob = { entityId: string; payloadJson: string };
 
-// ------------------------------------------------------------------------------------- pre-fill from Navision
+// pre-fill from Navision
 
 export type PartLookup = { item: NavItem; vendor: NavVendor | null; stockQty: number | null };
 
-/** What Navision knows about a part number. Null when the part is not there: then nothing is filled in. */
+/** what Navision knows about a part number, Null when part isnt there*/
 export async function lookupPart(deps: Pick<Deps, "navision">, partNo: string): Promise<PartLookup | null> {
   const item = await deps.navision.getItem(partNo.trim());
   if (!item) return null;
   return { item, vendor: await deps.navision.getVendor(item.vendorId), stockQty: item.stockQty };
 }
 
-// ------------------------------------------------------------------------------------- evidence shown to the approver
+//evidence shown to janet
 
 const EvidenceSchema = z.object({
   capturedAt: z.string(),
@@ -61,14 +62,14 @@ export function parseEvidence(spr: Pick<SprRow, "evidenceJson">): SprEvidence | 
   return parsed.success ? parsed.data : null;
 }
 
-/** Every open order line that still needs units: Navision's own open orders plus the orders captured in OrderFlow. */
+/** Every open order line that still needs units: Navision's own open orders + orders captured in OrderFlow. */
 async function gatherDemand(deps: Pick<Deps, "db" | "navision">): Promise<DemandLine[]> {
   const demand: DemandLine[] = [];
   const orders = await deps.db.order.findMany({ where: { status: "open" }, orderBy: { orderNo: "asc" } });
   const capturedPoNumbers = new Set(orders.map((order) => order.poNumber).filter((poNumber): poNumber is string => poNumber !== null));
 
   for (const open of await deps.navision.listOpenOrders()) {
-    // Once Navision has imported one of our exports it would list the order too; count it once.
+    //list the order, once Navision has imported 1 export.
     if (capturedPoNumbers.has(open.poNumber)) continue;
     for (const line of open.lines) {
       demand.push({ partNo: line.itemNo, quantity: line.quantity - line.shippedQty, orderRef: open.orderNo, customerName: open.customerName });
@@ -317,7 +318,7 @@ export async function submitSpr(deps: Deps, actor: Actor, sprNo: string): Promis
   if (!transition.ok) throw new UserError(transition.error);
 
   const now = deps.clock.now();
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   const assignment = chooseAssignee(directory, now, { approverAway: await isApproverAway(deps) });
   const evidence = await buildEvidence(deps, draft);
   const spr = await deps.db.spr.update({
@@ -352,7 +353,7 @@ export async function appealSpr(deps: Deps, actor: Actor, sprNo: string, appealR
   if (problem) throw new UserError(problem);
 
   const now = deps.clock.now();
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   const assignment = chooseAssignee(directory, now, { approverAway: await isApproverAway(deps) });
   // Stock and open orders may have changed since the first decision, so the approver sees fresh evidence.
   const evidence = await buildEvidence(deps, rejected);
@@ -396,7 +397,7 @@ export async function resendApprovalLink(deps: Deps, actor: Actor, sprNo: string
   requireProductManager(actor);
   const spr = await getSpr(deps, sprNo);
   requireThat(spr.status === "Submitted", `${sprNo} is ${spr.status}; a link is only sent while an SPR waits for a decision.`);
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   const assignee = staffByName(directory, spr.assignedTo);
   requireThat(assignee, `${spr.assignedTo} is no longer in the staff file.`);
   const data = await messageData(deps, spr, assignee);
@@ -430,7 +431,7 @@ export async function sprReminderJob(deps: Deps, job: SprJob): Promise<string> {
   const spr = await getSpr(deps, job.entityId);
   if (spr.status !== "Submitted") return `${spr.sprNo}: no reminder, it is already ${spr.status}.`;
   const hours = hoursFromPayload(job);
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   let assignee = staffByName(directory, spr.assignedTo);
   let current = spr;
 
@@ -458,7 +459,7 @@ export async function sprEscalationJob(deps: Deps, job: SprJob): Promise<string>
   const spr = await getSpr(deps, job.entityId);
   if (spr.status !== "Submitted") return `${spr.sprNo}: no hand-over, it is already ${spr.status}.`;
   const hours = hoursFromPayload(job);
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   const standIn = directory.staff.find((member) => member.id === directory.standInId);
   const approver = directory.staff.find((member) => member.id === directory.approverId);
   if (!standIn || !approver) return `${spr.sprNo}: no hand-over, the staff file names no stand-in.`;
@@ -496,7 +497,7 @@ export async function sprLapseCheckJob(deps: Deps, job: SprJob): Promise<string>
     await scheduleLapseCheck(deps, spr.sprNo, latest);
     return `${spr.sprNo}: a link is still open until ${formatDateTime(latest)}; the check moves there.`;
   }
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   const requester = staffByName(directory, spr.requestedBy);
   if (!requester) return `${spr.sprNo}: every link expired, but ${spr.requestedBy} is not in the staff file to be told.`;
   await deps.notifier.send(
@@ -535,6 +536,89 @@ async function scheduleLapseCheck(deps: Pick<Deps, "db" | "clock">, sprNo: strin
 
 // ------------------------------------------------------------------------------------- the approver's availability
 
+// ------------------------------------------------------------------------------------- the approver's leave days
+
+/** Leave days the approver picked in the app (stored as an app setting, like the away switch; a demo reset clears them). */
+export const APPROVER_LEAVE_SETTING = "spr.approverLeave";
+
+const LeaveListSchema = z.array(z.object({ from: z.string(), to: z.string() }));
+
+export type AppLeave = { from: string; to: string };
+
+/** The leave days the approver entered in the app, earliest first. */
+export async function listApproverLeave(deps: Pick<Deps, "db">): Promise<AppLeave[]> {
+  const setting = await deps.db.appSetting.findUnique({ where: { key: APPROVER_LEAVE_SETTING } });
+  if (!setting) return [];
+  const parsed = LeaveListSchema.safeParse(JSON.parse(setting.value));
+  return parsed.success ? [...parsed.data].sort((a, b) => a.from.localeCompare(b.from)) : [];
+}
+
+/**
+ * The staff directory the SPR rules use: Navision's, with the leave days the approver entered in the app added to Navision's
+ * planned leave. Both count the same way: an SPR submitted (or reminded) on a leave day goes to the stand-in.
+ */
+export async function staffDirectory(deps: Pick<Deps, "db" | "navision">): Promise<StaffDirectory> {
+  const directory = await deps.navision.getStaffDirectory();
+  const appLeave = await listApproverLeave(deps);
+  return { ...directory, plannedLeave: [...directory.plannedLeave, ...appLeave.map((leave) => ({ staffId: directory.approverId, ...leave }))] };
+}
+
+async function requireTheApprover(deps: Pick<Deps, "navision">, actor: Actor, what: string): Promise<StaffMember> {
+  const directory = await deps.navision.getStaffDirectory();
+  const approver = directory.staff.find((member) => member.id === directory.approverId);
+  requireThat(approver && actor.name === approver.name, `Only ${approver?.name ?? "the approver"} can ${what}.`);
+  return approver;
+}
+
+async function saveApproverLeave(deps: Pick<Deps, "db">, leave: AppLeave[]): Promise<void> {
+  if (leave.length === 0) {
+    await deps.db.appSetting.deleteMany({ where: { key: APPROVER_LEAVE_SETTING } });
+    return;
+  }
+  const value = JSON.stringify(leave);
+  await deps.db.appSetting.upsert({ where: { key: APPROVER_LEAVE_SETTING }, create: { key: APPROVER_LEAVE_SETTING, value }, update: { value } });
+}
+
+/**
+ * The approver picks the days she will be away (first and last day, both included). From the first day, new SPRs go to the
+ * stand-in, and SPRs already waiting for her move at their next reminder: exactly as planned leave from Navision.
+ */
+export async function addApproverLeave(deps: Pick<Deps, "db" | "clock" | "navision">, actor: Actor, period: { from: string; to: string }): Promise<void> {
+  await requireTheApprover(deps, actor, "plan her leave");
+  const problem = validateLeavePeriod(period, businessDate(deps.clock.now()));
+  if (problem) throw new UserError(problem);
+  const leave = await listApproverLeave(deps);
+  requireThat(!leave.some((other) => other.from === period.from && other.to === period.to), "That leave is already planned.");
+  await saveApproverLeave(deps, [...leave, { from: period.from, to: period.to }]);
+  const directory = await deps.navision.getStaffDirectory();
+  const standIn = directory.staff.find((member) => member.id === directory.standInId);
+  await recordAudit(deps, {
+    actor,
+    action: "approver_leave_changed",
+    entityType: "system",
+    entityId: APPROVER_LEAVE_SETTING,
+    newValue: `${period.from} to ${period.to}`,
+    summary: `${actor.name} planned leave from ${formatDate(period.from)} to ${formatDate(period.to)}: on those days new SPRs go to ${standIn?.name ?? "the stand-in"}.`,
+  });
+}
+
+/** The approver takes back leave she entered in the app. Leave recorded in Navision is changed in Navision, not here. */
+export async function removeApproverLeave(deps: Pick<Deps, "db" | "clock" | "navision">, actor: Actor, period: { from: string; to: string }): Promise<void> {
+  await requireTheApprover(deps, actor, "change her leave");
+  const leave = await listApproverLeave(deps);
+  const rest = leave.filter((other) => !(other.from === period.from && other.to === period.to));
+  requireThat(rest.length < leave.length, "That leave is not planned in the app.");
+  await saveApproverLeave(deps, rest);
+  await recordAudit(deps, {
+    actor,
+    action: "approver_leave_changed",
+    entityType: "system",
+    entityId: APPROVER_LEAVE_SETTING,
+    oldValue: `${period.from} to ${period.to}`,
+    summary: `${actor.name} removed her leave from ${formatDate(period.from)} to ${formatDate(period.to)}.`,
+  });
+}
+
 /** Janet's "I am away" switch (stored as an app setting). While it is on, new SPRs go straight to the stand-in. */
 export const APPROVER_AWAY_SETTING = "spr.approverAway";
 
@@ -547,7 +631,7 @@ export async function isApproverAway(deps: Pick<Deps, "db">): Promise<boolean> {
  * SPRs already waiting for her move to the stand-in at their next reminder, the same way planned leave works.
  */
 export async function setApproverAway(deps: Pick<Deps, "db" | "clock" | "navision">, actor: Actor, away: boolean): Promise<void> {
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   const approver = directory.staff.find((member) => member.id === directory.approverId);
   const standIn = directory.staff.find((member) => member.id === directory.standInId);
   requireThat(approver && actor.name === approver.name, `Only ${approver?.name ?? "the approver"} can say whether she is away.`);
@@ -630,7 +714,7 @@ export async function decideSpr(deps: Deps, token: string, input: { decision: "a
   // A decision stops every reminder that has not run yet.
   await deps.db.scheduledJob.updateMany({ where: { entityType: "spr", entityId: spr.sprNo, status: "pending" }, data: { status: "cancelled" } });
 
-  const directory = await deps.navision.getStaffDirectory();
+  const directory = await staffDirectory(deps);
   const requester = staffByName(directory, spr.requestedBy);
   if (requester) {
     await deps.notifier.send(

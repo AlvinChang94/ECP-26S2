@@ -6,7 +6,7 @@
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
-import { appealSpr, createSpr, resendApprovalLink, setApproverAway, submitSpr, updateSprDraft } from "@/services/spr";
+import { addApproverLeave, appealSpr, createSpr, removeApproverLeave, resendApprovalLink, setApproverAway, submitSpr, updateSprDraft } from "@/services/spr";
 
 export async function createSprAction(formData: FormData): Promise<void> {
   const persona = await requireArea("spr");
@@ -66,6 +66,26 @@ export async function appealSprAction(formData: FormData): Promise<void> {
   await runAction(`/spr/${sprNo}`, async () => {
     await appealSpr(await getDeps(), actorOf(persona), sprNo, formText(formData, "appealReason"));
     return { notice: `${sprNo} was appealed. The new approval link is in the Outbox.` };
+  });
+}
+
+/** The approver picks her leave days (first and last day) on the SPR list. */
+export async function addLeaveAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("spr");
+  const period = { from: formText(formData, "from"), to: formText(formData, "to") };
+  await runAction("/spr", async () => {
+    await addApproverLeave(await getDeps(), actorOf(persona), period);
+    return { notice: "Your leave is planned. On those days new SPRs go to your stand-in." };
+  });
+}
+
+/** The approver takes back leave she entered in the app. */
+export async function removeLeaveAction(formData: FormData): Promise<void> {
+  const persona = await requireArea("spr");
+  const period = { from: formText(formData, "from"), to: formText(formData, "to") };
+  await runAction("/spr", async () => {
+    await removeApproverLeave(await getDeps(), actorOf(persona), period);
+    return { notice: "That leave was removed." };
   });
 }
 

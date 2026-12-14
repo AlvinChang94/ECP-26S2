@@ -8,10 +8,11 @@ import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { SprStatusBadge } from "@/components/spr/SprFacts";
 import { displayMoney, formatMoney, toMoney } from "@/domain/money";
-import { formatDateTime, hoursBetween } from "@/domain/time";
+import { leaveCovering } from "@/domain/spr/stateMachine";
+import { businessDate, formatDate, formatDateTime, hoursBetween } from "@/domain/time";
 import { getDeps } from "@/services/deps";
-import { isApproverAway, listSprs, listSuggestedSprs } from "@/services/spr";
-import { setAwayAction } from "./actions";
+import { isApproverAway, listApproverLeave, listSprs, listSuggestedSprs, staffDirectory } from "@/services/spr";
+import { addLeaveAction, removeLeaveAction, setAwayAction } from "./actions";
 
 export default async function SprListPage(props: PageProps<"/spr">) {
   const searchParams = await props.searchParams;
@@ -21,11 +22,22 @@ export default async function SprListPage(props: PageProps<"/spr">) {
   const sprs = await listSprs(deps);
   const now = deps.clock.now();
   const canRaise = persona.role === "product_manager";
-  const directory = await deps.navision.getStaffDirectory();
+  // Navision's staff file plus the leave days the approver entered in the app.
+  const directory = await staffDirectory(deps);
   const approver = directory.staff.find((member) => member.id === directory.approverId);
   const standIn = directory.staff.find((member) => member.id === directory.standInId);
   const away = await isApproverAway(deps);
   const isTheApprover = approver !== undefined && persona.name === approver.name;
+  const today = businessDate(now);
+  const appLeave = await listApproverLeave(deps);
+  const leaveNow = approver ? leaveCovering(approver.id, directory.plannedLeave, now) : null;
+  // Every leave period that has not ended yet; "app" marks the ones the approver entered here (only those can be removed here).
+  const upcomingLeave = approver
+    ? directory.plannedLeave
+        .filter((leave) => leave.staffId === approver.id && leave.to >= today)
+        .map((leave) => ({ ...leave, app: appLeave.some((own) => own.from === leave.from && own.to === leave.to) }))
+        .sort((a, b) => a.from.localeCompare(b.from))
+    : [];
 
   return (
     <>
@@ -56,6 +68,70 @@ export default async function SprListPage(props: PageProps<"/spr">) {
       ) : away ? (
         <div className="notice notice-info" data-testid="approver-away">
           {approver?.name} is marked as away: new SPRs go to {standIn?.name ?? "the stand-in"}.
+        </div>
+      ) : null}
+
+      {/* Planned leave: dated, so the stand-in takes over on those days without anyone pressing a switch. */}
+      {isTheApprover || upcomingLeave.length > 0 ? (
+        <div className="card card-tight" data-testid="approver-leave">
+          <div className="card-title">{isTheApprover ? "My leave days" : `${approver?.name ?? "The approver"}'s leave days`}</div>
+          {leaveNow && !isTheApprover ? (
+            <div className="notice notice-info" style={{ margin: 12 }}>
+              {approver?.name} is on leave until {formatDate(leaveNow.to)}: new SPRs go to {standIn?.name ?? "the stand-in"}.
+            </div>
+          ) : null}
+          <table className="table">
+            <thead>
+              <tr>
+                <th>First day</th>
+                <th>Last day</th>
+                <th>Recorded in</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {upcomingLeave.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="muted">
+                    No leave planned.
+                  </td>
+                </tr>
+              ) : null}
+              {upcomingLeave.map((leave) => (
+                <tr key={`${leave.from}-${leave.to}-${leave.app ? "app" : "navision"}`}>
+                  <td>{formatDate(leave.from)}</td>
+                  <td>{formatDate(leave.to)}</td>
+                  <td>
+                    {leave.app ? "OrderFlow" : "Navision"}
+                    {leaveNow && leaveNow.from === leave.from && leaveNow.to === leave.to ? <span className="badge badge-info" style={{ marginLeft: 8 }}>now</span> : null}
+                  </td>
+                  <td className="right">
+                    {isTheApprover && leave.app ? (
+                      <form action={removeLeaveAction} className="inline-form">
+                        <input type="hidden" name="from" value={leave.from} />
+                        <input type="hidden" name="to" value={leave.to} />
+                        <button className="btn btn-secondary btn-small" type="submit">
+                          Remove
+                        </button>
+                      </form>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {isTheApprover ? (
+            <form action={addLeaveAction} className="inline-form" style={{ padding: 12 }}>
+              <label htmlFor="leave-from">First day</label>
+              <input id="leave-from" name="from" type="date" min={today} required />
+              <label htmlFor="leave-to">Last day</label>
+              <input id="leave-to" name="to" type="date" min={today} required />
+              <button className="btn btn-small" type="submit">
+                Add leave
+              </button>
+              <span className="muted small">On these days new SPRs go to {standIn?.name ?? "your stand-in"}; waiting ones move at their next reminder.</span>
+            </form>
+          ) : null}
         </div>
       ) : null}
 

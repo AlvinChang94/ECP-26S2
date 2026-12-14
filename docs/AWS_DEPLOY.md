@@ -144,7 +144,7 @@ Spectra's documents never go to GitHub (the repository is public). They reach th
    aws ssm send-command --region ap-southeast-1 --instance-ids <InstanceId> --document-name AWS-RunShellScript      --parameters 'commands=["/usr/local/bin/orderflow-reset-demo"]'
    ```
 
-   [infra/ec2/reset-demo.sh](../infra/ec2/reset-demo.sh) downloads the pack ([load-data-pack.sh](../infra/ec2/load-data-pack.sh)), seeds and restarts. The top bar then says "Demo workspace (some values assumed)". A new server loads the pack on first boot by itself; with an empty bucket it starts on the synthetic demo.
+   [infra/ec2/reset-demo.sh](../infra/ec2/reset-demo.sh) downloads the pack ([load-data-pack.sh](../infra/ec2/load-data-pack.sh)), seeds and restarts. The top bar then says "Demo workspace". A new server loads the pack on first boot by itself; with an empty bucket it starts on the synthetic demo.
 
 To go back to the synthetic demo on AWS, empty the bucket's `pack/` folder and run `orderflow-reset-demo` again.
 

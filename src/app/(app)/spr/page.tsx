@@ -50,91 +50,6 @@ export default async function SprListPage(props: PageProps<"/spr">) {
       </PageHeader>
       <Notices messages={readMessages(searchParams)} />
 
-      {/* The approver's own availability: while she is away, new SPRs go straight to the stand-in (src/services/spr.ts). */}
-      {isTheApprover ? (
-        <div className="card row" data-testid="approver-availability">
-          <span>
-            {away
-              ? `You are away: new SPRs go to ${standIn?.name ?? "the stand-in"}.`
-              : "You receive new SPRs."}
-          </span>
-          <form action={setAwayAction}>
-            <input type="hidden" name="away" value={away ? "false" : "true"} />
-            <button className="btn btn-secondary btn-small" type="submit">
-              {away ? "I am back" : "I am away"}
-            </button>
-          </form>
-        </div>
-      ) : away ? (
-        <div className="notice notice-info" data-testid="approver-away">
-          {approver?.name} is marked as away: new SPRs go to {standIn?.name ?? "the stand-in"}.
-        </div>
-      ) : null}
-
-      {/* Planned leave: dated, so the stand-in takes over on those days without anyone pressing a switch. */}
-      {isTheApprover || upcomingLeave.length > 0 ? (
-        <div className="card card-tight" data-testid="approver-leave">
-          <div className="card-title">{isTheApprover ? "My leave days" : `${approver?.name ?? "The approver"}'s leave days`}</div>
-          {leaveNow && !isTheApprover ? (
-            <div className="notice notice-info" style={{ margin: 12 }}>
-              {approver?.name} is on leave until {formatDate(leaveNow.to)}: new SPRs go to {standIn?.name ?? "the stand-in"}.
-            </div>
-          ) : null}
-          <table className="table">
-            <thead>
-              <tr>
-                <th>First day</th>
-                <th>Last day</th>
-                <th>Recorded in</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {upcomingLeave.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="muted">
-                    No leave planned.
-                  </td>
-                </tr>
-              ) : null}
-              {upcomingLeave.map((leave) => (
-                <tr key={`${leave.from}-${leave.to}-${leave.app ? "app" : "navision"}`}>
-                  <td>{formatDate(leave.from)}</td>
-                  <td>{formatDate(leave.to)}</td>
-                  <td>
-                    {leave.app ? "OrderFlow" : "Navision"}
-                    {leaveNow && leaveNow.from === leave.from && leaveNow.to === leave.to ? <span className="badge badge-info" style={{ marginLeft: 8 }}>now</span> : null}
-                  </td>
-                  <td className="right">
-                    {isTheApprover && leave.app ? (
-                      <form action={removeLeaveAction} className="inline-form">
-                        <input type="hidden" name="from" value={leave.from} />
-                        <input type="hidden" name="to" value={leave.to} />
-                        <button className="btn btn-secondary btn-small" type="submit">
-                          Remove
-                        </button>
-                      </form>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {isTheApprover ? (
-            <form action={addLeaveAction} className="inline-form" style={{ padding: 12 }}>
-              <label htmlFor="leave-from">First day</label>
-              <input id="leave-from" name="from" type="date" min={today} required />
-              <label htmlFor="leave-to">Last day</label>
-              <input id="leave-to" name="to" type="date" min={today} required />
-              <button className="btn btn-small" type="submit">
-                Add leave
-              </button>
-              <span className="muted small">On these days new SPRs go to {standIn?.name ?? "your stand-in"}; waiting ones move at their next reminder.</span>
-            </form>
-          ) : null}
-        </div>
-      ) : null}
-
       <div className="card card-tight">
         <div className="card-title">Suggested SPRs: open orders need more than the stock on hand ({suggestions.length})</div>
         <table className="table">
@@ -253,6 +168,92 @@ export default async function SprListPage(props: PageProps<"/spr">) {
           </tbody>
         </table>
       </div>
+
+      {/* Below the SPRs on purpose: deciding and raising SPRs comes first; availability is occasional. */}
+      {/* The approver's own availability: while she is away, new SPRs go straight to the stand-in (src/services/spr.ts). */}
+      {isTheApprover ? (
+        <div className="card row" data-testid="approver-availability">
+          <span>
+            {away
+              ? `You are away: new SPRs go to ${standIn?.name ?? "the stand-in"}.`
+              : "You receive new SPRs."}
+          </span>
+          <form action={setAwayAction}>
+            <input type="hidden" name="away" value={away ? "false" : "true"} />
+            <button className="btn btn-secondary btn-small" type="submit">
+              {away ? "I am back" : "I am away"}
+            </button>
+          </form>
+        </div>
+      ) : away ? (
+        <div className="notice notice-info" data-testid="approver-away">
+          {approver?.name} is marked as away: new SPRs go to {standIn?.name ?? "the stand-in"}.
+        </div>
+      ) : null}
+
+      {/* Planned leave: dated, so the stand-in takes over on those days without anyone pressing a switch. */}
+      {isTheApprover || upcomingLeave.length > 0 ? (
+        <div className="card card-tight" data-testid="approver-leave">
+          <div className="card-title">{isTheApprover ? "My leave days" : `${approver?.name ?? "The approver"}'s leave days`}</div>
+          {leaveNow && !isTheApprover ? (
+            <div className="notice notice-info" style={{ margin: 12 }}>
+              {approver?.name} is on leave until {formatDate(leaveNow.to)}: new SPRs go to {standIn?.name ?? "the stand-in"}.
+            </div>
+          ) : null}
+          <table className="table">
+            <thead>
+              <tr>
+                <th>First day</th>
+                <th>Last day</th>
+                <th>Recorded in</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {upcomingLeave.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="muted">
+                    No leave planned.
+                  </td>
+                </tr>
+              ) : null}
+              {upcomingLeave.map((leave) => (
+                <tr key={`${leave.from}-${leave.to}-${leave.app ? "app" : "navision"}`}>
+                  <td>{formatDate(leave.from)}</td>
+                  <td>{formatDate(leave.to)}</td>
+                  <td>
+                    {leave.app ? "OrderFlow" : "Navision"}
+                    {leaveNow && leaveNow.from === leave.from && leaveNow.to === leave.to ? <span className="badge badge-info" style={{ marginLeft: 8 }}>now</span> : null}
+                  </td>
+                  <td className="right">
+                    {isTheApprover && leave.app ? (
+                      <form action={removeLeaveAction} className="inline-form">
+                        <input type="hidden" name="from" value={leave.from} />
+                        <input type="hidden" name="to" value={leave.to} />
+                        <button className="btn btn-secondary btn-small" type="submit">
+                          Remove
+                        </button>
+                      </form>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {isTheApprover ? (
+            <form action={addLeaveAction} className="inline-form" style={{ padding: 12 }}>
+              <label htmlFor="leave-from">First day</label>
+              <input id="leave-from" name="from" type="date" min={today} required />
+              <label htmlFor="leave-to">Last day</label>
+              <input id="leave-to" name="to" type="date" min={today} required />
+              <button className="btn btn-small" type="submit">
+                Add leave
+              </button>
+              <span className="muted small">On these days new SPRs go to {standIn?.name ?? "your stand-in"}; waiting ones move at their next reminder.</span>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
     </>
   );
 }

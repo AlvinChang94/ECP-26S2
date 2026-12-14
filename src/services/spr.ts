@@ -1,6 +1,6 @@
-// What: story 3. Create an SPR from a part number, send it for approval by a signed link, remind, hand over to the stand-in, record the decision, one appeal.
-// Who calls it: the SPR pages and actions, the public approval page, runDueJobs (reminders), the seed and the KPI replay.
-// To extend: the rules (states, schedule, who decides) are in src/domain/spr. This file stores things and sends messages.
+// story 3: Create an SPR from a part number, send it for approval by a signed link, remind, hand over to the stand-in, record the decision, one appeal.
+// called by the SPR pages and actions, the public approval page, runDueJobs (reminders), the seed and the KPI replay.
+// To do: the rules (states, schedule, who decides) are in src/domain/spr. This file stores things and sends messages.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SprRow } from "@/adapters/db";

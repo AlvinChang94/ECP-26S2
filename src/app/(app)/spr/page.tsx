@@ -249,7 +249,7 @@ export default async function SprListPage(props: PageProps<"/spr">) {
               <button className="btn btn-small" type="submit">
                 Add leave
               </button>
-              <span className="muted small">On these days new SPRs go to {standIn?.name ?? "your stand-in"}; waiting ones move at their next reminder.</span>
+              <span className="muted small">On these days new SPRs go to {standIn?.name ?? "your stand-in"}</span>
             </form>
           ) : null}
         </div>

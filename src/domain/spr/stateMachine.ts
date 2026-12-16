@@ -1,6 +1,5 @@
-// What: the SPR state machine (Draft, Submitted, Approved, Rejected, one appeal), the reminder schedule, and who must decide.
-// Who calls it: the SPR service. In AWS this is the part the deck draws as Step Functions and EventBridge Scheduler.
-// To extend: change REMINDER_SCHEDULE to change the timing (see the developer guide recipe). Add a state here before using it anywhere.
+// SPR state configured here (Draft, Submitted, Approved, Rejected, one appeal), the reminder schedule, and who must decide.
+// called by SPR service
 import type { LeavePeriod, StaffDirectory, StaffMember } from "../navision";
 import { addHours, businessDate, formatDate } from "../time";
 
@@ -9,8 +8,7 @@ export type SprStatus = (typeof SPR_STATUSES)[number];
 export type SprEvent = "submit" | "approve" | "reject" | "appeal";
 
 /**
- * From which state each event is allowed, and where it leads. Anything not listed is refused.
- * "appeal" (added by the team, DECISIONS 71): the product manager sends a Rejected SPR back for one more decision, with a new reason.
+ * from which state each event is allowed, and where it leads, anything not listed is refused.
  */
 const TRANSITIONS: Record<SprEvent, { from: SprStatus; to: SprStatus }> = {
   submit: { from: "Draft", to: "Submitted" },
@@ -23,7 +21,7 @@ const EVENT_WORDS: Record<SprEvent, string> = { submit: "submitted", approve: "a
 
 export type TransitionResult = { ok: true; status: SprStatus } | { ok: false; error: string };
 
-/** `alreadyAppealed`: the SPR was appealed once before. A second appeal is refused: the case is closed. */
+/** `alreadyAppealed`: SPR was appealed once before, second appeal is refused: case is closed */
 export function nextSprStatus(current: SprStatus, event: SprEvent, options: { alreadyAppealed?: boolean } = {}): TransitionResult {
   const rule = TRANSITIONS[event];
   if (current !== rule.from) {
@@ -35,18 +33,18 @@ export function nextSprStatus(current: SprStatus, event: SprEvent, options: { al
   return { ok: true, status: rule.to };
 }
 
-/** An approved SPR never changes again. A rejected one is final once its one appeal has been used. */
+/** approved SPR never changes again, rejected one is final once its 1 appeal has been used */
 export function isFinal(status: SprStatus, options: { alreadyAppealed?: boolean } = {}): boolean {
   return status === "Approved" || (status === "Rejected" && options.alreadyAppealed === true);
 }
 
-/** True when the product manager may still appeal: the SPR is Rejected and was never appealed. */
+/** true when the product manager may still appeal: the SPR is Rejected and was never appealed. */
 export function canAppeal(spr: { status: string; appealedAt: Date | null }): boolean {
   return spr.status === "Rejected" && spr.appealedAt === null;
 }
 
 /**
- * What is wrong with an appeal reason, or null when it can be sent. The approver already read the first reason, so the
+ * appeal reason validation, approver already read the first reason, so the
  * appeal must say something new: not empty and not the same words again (case and spacing ignored).
  */
 export function validateAppealReason(appealReason: string | null, firstReason: string): string | null {
@@ -57,19 +55,19 @@ export function validateAppealReason(appealReason: string | null, firstReason: s
 }
 
 export type ReminderStep = {
-  /** Hours after submission. */
+  /** hours after submission. */
   afterHours: number;
   /**
-   * "reminder" nudges whoever must decide; "escalate" hands the SPR to the stand-in;
-   * "lapse_check" tells the product manager when every approval link has expired without a decision.
+   * "reminder" nudges whoever must decide; "escalate" hands the SPR to stand-in;
+   * "lapse_check" tells product manager when every approval link has expired
    */
   kind: "reminder" | "escalate" | "lapse_check";
 };
 
 /**
- * The deck's ladder: remind at 24 and 48 hours, hand over to Janet's stand-in at 72 hours. Added by the team (DECISIONS 61):
- * one reminder to the stand-in at 96 hours, and at 144 hours, when that reminder's 48-hour link runs out, a check that tells
- * the product manager if every link has expired with no decision. There is no one above the stand-in to escalate to.
+ * remind at 24 and 48 hours, hand over to stand-in at 72 hours:
+ * one reminder to the stand-in at 96 hours, and when that reminder's 48-hour link runs out (at 144h), a check that tells
+ * the product manager if every link has expired with no decision; no one above the stand-in to escalate to.
  */
 export const REMINDER_SCHEDULE: ReminderStep[] = [
   { afterHours: 24, kind: "reminder" },
@@ -81,12 +79,12 @@ export const REMINDER_SCHEDULE: ReminderStep[] = [
 
 export type PlannedReminder = ReminderStep & { dueAt: Date };
 
-/** The jobs to schedule when an SPR is submitted. */
+/** jobs to schedule when SPR is submitted */
 export function planReminders(submittedAt: Date, schedule: ReminderStep[] = REMINDER_SCHEDULE): PlannedReminder[] {
   return schedule.map((step) => ({ ...step, dueAt: addHours(submittedAt, step.afterHours) }));
 }
 
-/** The planned leave that covers `at` for this person, or null. Leave dates are whole business days, both inclusive. */
+/** planned leave that covers `at` for this person, or null*/
 export function leaveCovering(staffId: string, plannedLeave: LeavePeriod[], at: Date): LeavePeriod | null {
   const day = businessDate(at);
   return plannedLeave.find((leave) => leave.staffId === staffId && leave.from <= day && day <= leave.to) ?? null;
@@ -94,15 +92,15 @@ export function leaveCovering(staffId: string, plannedLeave: LeavePeriod[], at: 
 
 export type Assignment = {
   assignee: StaffMember;
-  /** True when the SPR goes to the stand-in instead of the approver. */
+  /** true when the SPR goes to the stand-in instead of approver */
   toStandIn: boolean;
-  /** Why it went to the stand-in, in plain language. Null when it goes to the approver as usual. */
+  /** why it went to the stand-in in plain language. Null when it goes to approver as usual. */
   note: string | null;
 };
 
 /**
- * Who must decide an SPR submitted (or reminded) at `at`: the approver, unless she is on planned leave or has marked herself
- * as away in the app, in which case her stand-in gets it straight away.
+ * who must decide an SPR submitted/reminded at `at`: the approver, unless she is on planned leave or marked herself
+ * as away in the app -> stand-in gets it straight away.
  */
 export function chooseAssignee(directory: StaffDirectory, at: Date, options: { approverAway?: boolean } = {}): Assignment {
   const approver = directory.staff.find((member) => member.id === directory.approverId);
@@ -128,7 +126,7 @@ export function chooseAssignee(directory: StaffDirectory, at: Date, options: { a
 
 export type SprDraftInput = { partNo: string | null; quantity: number | null; reason: string | null };
 
-/** What is wrong with a new SPR as typed by the product manager, or null when it can be saved. */
+/** validate new SPR as typed by the product manager */
 export function validateSprDraft(input: SprDraftInput): string | null {
   if (!input.partNo || input.partNo.trim().length === 0) return "Type a part number.";
   if (input.quantity === null || !Number.isInteger(input.quantity) || input.quantity <= 0) return "The quantity must be a whole number above zero.";

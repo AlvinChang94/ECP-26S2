@@ -5,12 +5,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam } from "@/app/_lib/highlights";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { NavisionReference } from "@/components/NavisionReference";
 import { Notices } from "@/components/Notices";
 import { RevisionChanges } from "@/components/po/RevisionChanges";
 import { PageHeader } from "@/components/PageHeader";
-import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { buildCancellationPreview, buildExportPreview, type ExportPreview } from "@/services/poExport";
 import { approveCancellationAction, approveExportAction } from "../actions";
@@ -18,8 +17,7 @@ import { approveCancellationAction, approveExportAction } from "../actions";
 export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/preview">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const member = await requireArea("poReview");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("poReview");
 
   let preview: ExportPreview;
   try {

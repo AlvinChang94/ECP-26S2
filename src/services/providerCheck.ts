@@ -84,21 +84,21 @@ export async function checkProvider(deps: CheckDeps, actor: Actor, revision: str
   requireThat(reserved, "Check not sent. Refresh to see the latest result and daily allowance.");
   const schema = z.strictObject({ item: z.string(), quantity: z.number() });
   let status: Outcome;
-  let responded = false;
+  let usage: { inputTokens?: number; outputTokens?: number } | undefined;
   try {
     const result = await invokeModel(ai, {
       task: "check", system: "Extract the single item code as item and the number of units as quantity.",
       user: "Synthetic test order for 7 units of item OF-482.", schema,
     });
-    responded = true;
+    usage = { inputTokens: result.inputTokens, outputTokens: result.outputTokens };
     const value = schema.parse(JSON.parse(result.text ?? ""));
     status = value.item === "OF-482" && value.quantity === 7 ? "checked" : "rejected";
   } catch (error) {
-    status = category(error, responded);
+    status = category(error, !!usage);
   }
   // Retain no provider body, error message, headers or prompt.
   await deps.db.$transaction(async db => {
-    await db.aiReading.update({ where: { id }, data: { status } });
+    await db.aiReading.update({ where: { id }, data: { status, ...usage } });
     await recordAudit({ db, clock: deps.clock }, {
       actor, action: "ai_provider_checked", entityType: "system", entityId: id,
       summary: actor.name + " tested " + active.label + " (" + active.model + "). " + messages[status],

@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { type Area, canOpen, canOpenPath, mayDownloadPi } from "@/domain/access";
 import { Notices } from "@/components/Notices";
 import { OrderStatusBadge, ShipRiskBadge } from "@/components/OrderBadges";
@@ -15,7 +15,6 @@ import { displayMoney } from "@/domain/money";
 import { formatDate, formatDateTime } from "@/domain/time";
 import { listApprovedExports, mayReadExports } from "@/services/approvedExports";
 import { listOrderTimeline } from "@/services/audit";
-import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { getFulfilment } from "@/services/fulfilment";
 import { getOrderOverview } from "@/services/orderDashboard";
@@ -35,8 +34,7 @@ const STATUS_LABELS: Record<string, string> = {
 export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const member = await requireArea("orders");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("orders");
 
   let order;
   try {

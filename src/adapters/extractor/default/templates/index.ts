@@ -3,13 +3,14 @@
 // To extend: write a template file for the new layout, add it to TEMPLATES, add a golden case for a real sample (docs/DEVELOPER_GUIDE.md recipe 3.10).
 import type { PdfText } from "../../pdfText";
 import { customerPoWithSupplierBlock } from "./customerPo";
-import type { LayoutTemplate } from "./helpers";
+import { plain, type LayoutTemplate } from "./helpers";
+import { scannedPurchaseOrder, scannedShippingInvoice, scannedTaxInvoice } from "./scans";
 import { arabicTransferStatement, hsbcDocumentaryCreditAdvice, transferSummary } from "./payments";
 import { spectraCommercialInvoice, spectraPackingList, spectraProformaInvoice } from "./spectraNavision";
 import { cargoClearancePermit, houseAirWaybill } from "./transport";
 import { vendorTaxInvoice } from "./vendorInvoice";
 
-/** Most specific first: the first template whose matches() is true is used. */
+/** Most specific first. All markers must be present in the same document. */
 export const TEMPLATES: LayoutTemplate[] = [
   spectraProformaInvoice,
   spectraCommercialInvoice,
@@ -21,9 +22,16 @@ export const TEMPLATES: LayoutTemplate[] = [
   transferSummary,
   hsbcDocumentaryCreditAdvice,
   vendorTaxInvoice,
+  scannedTaxInvoice,
+  scannedPurchaseOrder,
+  scannedShippingInvoice,
 ];
 
 export function findTemplate(text: PdfText): LayoutTemplate | null {
   if (text.items.length === 0) return null;
-  return TEMPLATES.find((template) => template.matches(text)) ?? null;
+  const document = plain(text.fullText);
+  const cover = text.scanPages?.includes(1)
+    ? plain(text.items.filter(item => item.page === 1).map(item => item.text).join(" ")) : "";
+  return TEMPLATES.find(({ markers, scannedCover }) =>
+    markers.every(pattern => pattern.test(scannedCover ? cover : document))) ?? null;
 }

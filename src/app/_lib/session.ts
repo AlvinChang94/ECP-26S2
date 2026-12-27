@@ -8,7 +8,7 @@ import { type Actor, ROLE_LABELS } from "@/domain/audit";
 import type { StaffMember } from "@/domain/navision";
 import { getDeps } from "@/services/deps";
 
-const requestDeps = cache(getDeps);
+export const requestDeps = cache(getDeps);
 
 // React memoization lasts for a single render, never across staff requests.
 export const getStaff = cache(async (): Promise<StaffMember | null> => {
@@ -36,6 +36,12 @@ export async function staffForArea(area: Area): Promise<StaffMember | "none" | "
   const member = await getStaff();
   if (!member) return "none";
   return canOpen(member, area, (await requestDeps()).config.roleAccess) ? member : "forbidden";
+}
+
+/** The page, layout and permission check share one settings snapshot per render. */
+export async function areaPage(area: Area) {
+  const member = await requireArea(area);
+  return { member, deps: await requestDeps() };
 }
 
 /** Where each role starts after sign-in. */

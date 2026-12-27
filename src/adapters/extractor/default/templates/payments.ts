@@ -1,7 +1,7 @@
 // What: reads proofs of payment from Spectra's samples: a Saudi bank's transfer statement (Arabic labels) and its English summary, and an HSBC payment advice.
 // Who calls it: templates/index.ts, through the default extractor (story 4).
 // To extend: another bank's slip gets its own template. Labels are matched after Unicode NFKC normalisation (see plain() in helpers.ts).
-import { allText, findLine, type Found, found, type LayoutTemplate, matchItem, splitCurrency, valueAfter, valueLeftOf, valueOnNextLine } from "./helpers";
+import { findLine, type Found, found, type LayoutTemplate, matchItem, splitCurrency, valueAfter, valueLeftOf, valueOnNextLine } from "./helpers";
 
 /** "1234567890 - EXAMPLE TRADING CO" -> the account holder's name, without the account number. */
 function withoutAccountNumber(value: Found | null): Found | null {
@@ -21,7 +21,7 @@ function withoutTrailingComma(value: Found | null): Found | null {
 export const arabicTransferStatement: LayoutTemplate = {
   name: "bank transfer statement (Arabic labels)",
   type: "proof_of_payment",
-  matches: (text) => /كشف الحساب/.test(allText(text)) && /المبلغ بعملة المستفيد/.test(allText(text)),
+  markers: [/كشف الحساب/, /المبلغ بعملة المستفيد/],
   read(text) {
     return {
       header: {
@@ -43,7 +43,7 @@ export const arabicTransferStatement: LayoutTemplate = {
 export const transferSummary: LayoutTemplate = {
   name: "bank transfer summary (English and Arabic)",
   type: "proof_of_payment",
-  matches: (text) => /Summary/.test(allText(text)) && /Beneficiary Amount/.test(allText(text)),
+  markers: [/Summary/, /Beneficiary Amount/],
   read(text) {
     // The beneficiary is printed in two pieces ("SPECTRA" and "INNOVATIONS PTE LTD") on the line after "Time & Date".
     const timeLine = findLine(text, /^Time & Date$/);
@@ -71,7 +71,7 @@ export const transferSummary: LayoutTemplate = {
 export const hsbcDocumentaryCreditAdvice: LayoutTemplate = {
   name: "HSBC export documentary credit payment advice",
   type: "proof_of_payment",
-  matches: (text) => /Export DC Document Payment Advice/.test(allText(text)),
+  markers: [/Export DC Document Payment Advice/],
   read(text) {
     const received = splitCurrency(valueAfter(text, /^Proceed Received:/));
     const date = matchItem(text, /^[A-Z][a-z]+ \d{1,2}, \d{4}$/);

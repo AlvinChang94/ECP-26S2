@@ -5,6 +5,7 @@ import type { Db } from "@/adapters/db";
 import type { ExtractedField } from "@/domain/documents";
 import { sha256OfText } from "@/domain/hash";
 import type { PdfText } from "./pdfText";
+import { plain } from "./default/templates/helpers";
 
 const REVISION = "proof-v2";
 const fieldNames = ["amount", "currency", "reference"] as const;
@@ -39,13 +40,19 @@ export function reviewScanFields(fields: ExtractedField[], pages?: readonly numb
 // instructions and other free text have no place in an inference request.
 export function paymentSpans(text: PdfText) {
   const spans: { id: number; item: number; value: string; label: string; key: Key }[] = [];
-  for (const line of text.lines) {
-    let label: "paid" | "currency" | "invoice" | null = null;
+  for (const [index, line] of text.lines.entries()) {
+    const previous = text.lines[index - 1];
+    // On transfer summaries the amount stands alone below its label. Arabic
+    // statements put the amount to the left of the label on the same line.
+    const summary = line.items.length === 1 && previous?.page === line.page &&
+      /^Beneficiary Amount(?: المستفيد? مبلغ)?$/.test(plain(previous.items.map(item => item.text).join(" ")));
+    const statement = line.items.length === 2 && plain(line.items[1].text) === "المبلغ بعملة المستفيد";
+    let label: "paid" | "currency" | "invoice" | null = summary || statement ? "paid" : null;
     // Blocks also apply when OCR splits "Bank Reference" or "Account Balance" into words.
     const lineText = line.items.map(item => item.text).join(" ");
     if (/\b(account|bank|iban|swift|transaction|balance|fees?|charges?|phone|date|ignore|instructions?)\b/i.test(lineText)) continue;
     for (const item of line.items) {
-      const match = /^(amount(?: paid)?|paid|remitted|transfer total|payment total|currency|ccy|invoice(?: ref)?|pi ref|(?:payment |remittance )?reference|remittance ref)\s*(?:[:=]\s*|$|\s+)/i.exec(item.text);
+      const match = /^(amount(?: paid)?|paid|remitted|transfer total|payment total|proceed received|currency|ccy|invoice(?: ref)?|pi ref|(?:payment |remittance )?reference|remittance ref)\s*(?:[:=]\s*|$|\s+)/i.exec(item.text);
       if (match) {
         label = /currency|ccy/i.test(match[1]) ? "currency" : /invoice|ref/i.test(match[1]) ? "invoice" : "paid";
       }
@@ -75,8 +82,11 @@ export function paymentSpans(text: PdfText) {
 }
 
 export function groundedFields(text: PdfText, raw: string) {
+  return checkSpans(text, raw, paymentSpans(text));
+}
+
+function checkSpans(text: PdfText, raw: string, spans: ReturnType<typeof paymentSpans>) {
   const decisions = answer.parse(JSON.parse(raw));
-  const spans = paymentSpans(text);
   const fields: ExtractedField[] = [];
   for (const key of fieldNames) {
     const choice = decisions[key];
@@ -93,7 +103,9 @@ type Result = { fields: ExtractedField[]; note: string; readingId: string | null
 export async function proposePayment(db: Db, text: PdfText, sourceHash: string, fields: ExtractedField[], config: AiConfig, infer = invokeModel): Promise<Result> {
   const spans = paymentSpans(text);
   const fallback = (note: string, readingId: string | null = null) => ({ fields, note, readingId });
-  if (!spans.length) return fallback("No usable payment values. Enter them from the PDF.");
+  if (!spans.length) return fallback(fields.some(field => field.value)
+    ? "No payment values could be checked by AI. Verify the extracted fields against the PDF."
+    : "No usable payment values. Enter them from the PDF.");
   const { ready, model, label } = resolveAi(config);
   if (!ready || !config.preferences.payments) return fallback((label === "Off" ? "AI" : label) + " paused. Check the extracted values against the PDF.");
   const id = sha256OfText(["finance", sourceHash, REVISION, model, JSON.stringify(spans)].join("/"));
@@ -112,7 +124,7 @@ export async function proposePayment(db: Db, text: PdfText, sourceHash: string, 
       proposals.length ? label + " checked the payment values. Verify against the original before confirming." : label + " found no supported values. Review manually." };
   };
   const prior = await db.aiReading.findUnique({ where: { id } });
-  if (prior?.proposals) return merge(groundedFields(text, prior.proposals));
+  if (prior?.proposals) return merge(checkSpans(text, prior.proposals, spans));
   if (prior) return fallback("AI review unavailable for this receipt. Check the PDF.", id);
   const reserved = await reserveAttempt(db, config, id, REVISION);
   if (!reserved) return fallback("AI budget exhausted or busy. Check the extracted values.");
@@ -125,7 +137,7 @@ export async function proposePayment(db: Db, text: PdfText, sourceHash: string, 
     ({ requestId, inputTokens, outputTokens } = result);
     if (!result.text) throw new Error("Incomplete");
     const proposals = result.text;
-    const checked = groundedFields(text, proposals);
+    const checked = checkSpans(text, proposals, spans);
     await db.aiReading.update({ where: { id }, data: { status: "checked", proposals, requestId, inputTokens, outputTokens } });
     return merge(checked);
   } catch (error) {

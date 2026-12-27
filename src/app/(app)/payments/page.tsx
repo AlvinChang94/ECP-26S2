@@ -4,13 +4,12 @@
 import Link from "next/link";
 import { canOpen } from "@/domain/access";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { PaymentBadge } from "@/components/PaymentBadge";
 import { displayMoney } from "@/domain/money";
 import { formatDate, formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { getPaymentBoard, listVendorPayments, vendorCalendarDays } from "@/services/payments";
 import { linkProofAction } from "./actions";
 
@@ -28,8 +27,7 @@ function dueText(daysUntilDue: number): string {
 
 export default async function PaymentsPage(props: PageProps<"/payments">) {
   const searchParams = await props.searchParams;
-  const member = await requireArea("payments");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("payments");
   const board = await getPaymentBoard(deps);
   const vendorPayments = await listVendorPayments(deps);
   const isFinance = member.role === "finance";

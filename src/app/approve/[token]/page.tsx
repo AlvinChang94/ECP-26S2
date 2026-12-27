@@ -1,12 +1,11 @@
 import { redirect } from "next/navigation";
-import { actorOf, getStaff, requireArea } from "@/app/_lib/session";
+import { actorOf, getStaff, requireArea, requestDeps } from "@/app/_lib/session";
 // Who calls it: Janet or her stand-in, by opening the link from the email (in the POC: from the Outbox).
 
 import { readMessages } from "@/app/_lib/forms";
 import { Notices } from "@/components/Notices";
 import { SprEvidencePanel, SprFacts, SprStatusBadge } from "@/components/spr/SprFacts";
 import { formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { openApprovalLink } from "@/services/spr";
 import { decideSprAction } from "./actions";
 
@@ -14,7 +13,7 @@ export default async function ApprovePage(props: PageProps<"/approve/[token]">) 
   const { token } = await props.params;
   const searchParams = await props.searchParams;
   const messages = readMessages(searchParams);
-  const deps = await getDeps();
+  const deps = await requestDeps();
   const staff = await getStaff();
   if (!staff) redirect("/auth/login?next=" + encodeURIComponent("/approve/" + token));
   await requireArea("spr");

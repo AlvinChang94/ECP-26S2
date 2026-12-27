@@ -1,9 +1,8 @@
 import { SES_SIMULATOR } from "@/adapters/emailPolicy";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
-import { getDeps } from "@/services/deps";
 import { type AddressSetting, getEmailSettings, listPersonRoutes } from "@/services/emailSettings";
 import { resetEmailSettingsAction, saveEmailSettingsAction, savePersonRoutesAction } from "./actions";
 import styles from "./email.module.css";
@@ -23,8 +22,7 @@ function addressLabel(address: string) {
 }
 
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
-  await requireArea("settings");
-  const deps = await getDeps();
+  const { deps } = await areaPage("settings");
   const [settings, routes] = await Promise.all([getEmailSettings(deps), listPersonRoutes(deps)]);
   const { mail } = deps.config;
   const options = settings.allowed;

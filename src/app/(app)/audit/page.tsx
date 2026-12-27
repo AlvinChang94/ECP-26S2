@@ -1,22 +1,20 @@
 // What: the audit log page: activity metadata for administrators, newest first, filtered by entity type.
 // Who calls it: the "Audit log" link in the sidebar.
 // To extend: events are written by recordAudit() in src/services/audit.ts; this page only lists them.
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { readMessages } from "@/app/_lib/forms";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { ROLE_LABELS, type ActorRole } from "@/domain/audit";
 import { formatDateTime } from "@/domain/time";
 import { listAuditLog } from "@/services/audit";
-import { getDeps } from "@/services/deps";
 
 const ENTITY_TYPES = ["document", "order", "spr", "payment", "shipment", "alias", "outbox", "system"];
 
 export default async function AuditPage(props: PageProps<"/audit">) {
-  await requireArea("audit");
+  const { deps } = await areaPage("audit");
   const searchParams = await props.searchParams;
   const entityType = typeof searchParams.entityType === "string" ? searchParams.entityType : "";
-  const deps = await getDeps();
   const events = await listAuditLog(deps, { entityType: entityType || undefined });
 
   return (

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { canReadSpr } from "@/domain/access";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -14,7 +14,6 @@ import { Timeline } from "@/components/Timeline";
 import { canAppeal } from "@/domain/spr/stateMachine";
 import { formatDateTime, hoursBetween } from "@/domain/time";
 import { listEntityTimeline } from "@/services/audit";
-import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { listOutbox, notificationLabel } from "@/services/outbox";
 import { purchaseForReview } from "@/services/purchasing";
@@ -35,8 +34,7 @@ const JOB_STATUS: Record<string, { label: string; badge: string }> = {
 export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
   const { sprNo } = await props.params;
   const searchParams = await props.searchParams;
-  const member = await requireArea("spr");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("spr");
 
   let spr;
   try {

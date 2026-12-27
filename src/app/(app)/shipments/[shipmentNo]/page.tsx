@@ -5,7 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { randomUUID } from "node:crypto";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { canActOnShipment, canOpen } from "@/domain/access";
 import { FlagCard } from "@/components/FlagCard";
 import { NavisionReference } from "@/components/NavisionReference";
@@ -17,7 +17,6 @@ import { documentTypeLabel } from "@/domain/documents";
 import { lineIndexes, lineKey } from "@/domain/fields";
 import { REQUIRED_DOCUMENTS, type ReconciliationRow } from "@/domain/shipment/assess";
 import { describeTimeUntil, formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { listOutbox, notificationLabel } from "@/services/outbox";
 import { findShipment, listAssignees, listShipmentTimeline, shipmentReviewVersion } from "@/services/shipments";
 import { recordArrivalAction, assignShipmentAction, editShipmentDocumentAction, recordResolutionAction, reopenFindingAction, requestDocumentAction } from "../actions";
@@ -35,8 +34,7 @@ function ResultBadge({ row }: { row: ReconciliationRow }) {
 export default async function ShipmentPage(props: PageProps<"/shipments/[shipmentNo]">) {
   const { shipmentNo } = await props.params;
   const searchParams = await props.searchParams;
-  const member = await requireArea("shipments");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("shipments");
 
   const view = await findShipment(deps, shipmentNo);
   if (!view) notFound();

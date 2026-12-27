@@ -196,12 +196,7 @@ export async function listSprs(deps: Pick<Deps, "db">): Promise<SprRow[]> {
 
 export type CreateSprInput = { partNo: string; quantity: number | null; reason: string; sourceOrderNo?: string | null };
 
-/**
- * Creates a Draft SPR. Vendor and price come from Navision by part number; quantity and reason are what the
- * product manager typed. Nothing else is guessed, and a part that is not in Navision is refused.
- */
-export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "config">, actor: Actor, input: CreateSprInput): Promise<string> {
-  requireProductManager(actor);
+async function draftValues(deps: Pick<Deps, "navision" | "config">, input: CreateSprInput) {
   const problem = validateSprDraft(input);
   if (problem) throw new UserError(problem);
   const part = await lookupPart(deps, input.partNo);
@@ -209,22 +204,34 @@ export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "
   const unitPrice = part.item.purchasePrice;
   requireThat(unitPrice, `Navision has no purchase price for ${part.item.itemNo}, so the SPR cannot be filled in. Add the price in Navision first.`);
 
+  return {
+    partNo: part.item.itemNo,
+    description: part.item.description,
+    vendorId: part.item.vendorId,
+    vendorName: part.vendor?.name ?? part.item.vendorId,
+    unitPrice,
+    currency: part.item.currency,
+    quantity: input.quantity as number,
+    reason: input.reason.trim(),
+    sellPrice: deps.config.showMargin ? part.item.price : null,
+  };
+}
+
+/**
+ * Creates a Draft SPR. Vendor and price come from Navision by part number; quantity and reason are what the
+ * product manager typed. Nothing else is guessed, and a part that is not in Navision is refused.
+ */
+export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "config">, actor: Actor, input: CreateSprInput): Promise<string> {
+  requireProductManager(actor);
+  const values = await draftValues(deps, input);
+
   return deps.db.$transaction(async db => {
     const sprNo = await nextReference({ db }, "spr");
     await db.spr.create({
       data: {
         sprNo,
         status: "Draft",
-        partNo: part.item.itemNo,
-        description: part.item.description,
-        vendorId: part.item.vendorId,
-        vendorName: part.vendor?.name ?? part.item.vendorId,
-        unitPrice,
-        currency: part.item.currency,
-        quantity: input.quantity as number,
-        reason: input.reason.trim(),
-        // Sell price and margin are optional extras; they are only kept when the feature flag is on.
-        sellPrice: deps.config.showMargin ? part.item.price : null,
+        ...values,
         sourceOrderNo: input.sourceOrderNo || null,
         requesterId: actor.id ?? null,
         requestedBy: actor.name,
@@ -237,7 +244,7 @@ export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "
       entityType: "spr",
       entityId: sprNo,
       orderNo: input.sourceOrderNo || null,
-      summary: `${actor.name} raised ${sprNo}: ${input.quantity} x ${part.item.itemNo} from ${part.vendor?.name ?? part.item.vendorId} at ${part.item.currency} ${part.item.purchasePrice} (vendor and price filled from Navision).`,
+      summary: `${actor.name} raised ${sprNo}: ${values.quantity} x ${values.partNo} from ${values.vendorName} at ${values.currency} ${values.unitPrice} (vendor and price filled from Navision).`,
     });
     return sprNo;
   });
@@ -253,24 +260,7 @@ export async function updateSprDraft(deps: Pick<Deps, "db" | "clock" | "navision
   const draft = await getSpr(deps, sprNo);
   if (actor.id) requireThat(draft.requesterId === actor.id, "Only the requester may change this SPR.");
   requireThat(draft.status === "Draft", `${sprNo} is ${draft.status}; only a Draft SPR can be edited.`);
-  const problem = validateSprDraft(input);
-  if (problem) throw new UserError(problem);
-  const part = await lookupPart(deps, input.partNo);
-  requireThat(part, `Part ${input.partNo.trim()} is not in Navision, so vendor and price cannot be filled in. Check the part number.`);
-  const unitPrice = part.item.purchasePrice;
-  requireThat(unitPrice, `Navision has no purchase price for ${part.item.itemNo}, so the SPR cannot be filled in. Add the price in Navision first.`);
-
-  const after = {
-    partNo: part.item.itemNo,
-    description: part.item.description,
-    vendorId: part.item.vendorId,
-    vendorName: part.vendor?.name ?? part.item.vendorId,
-    unitPrice,
-    currency: part.item.currency,
-    quantity: input.quantity as number,
-    reason: input.reason.trim(),
-    sellPrice: deps.config.showMargin ? part.item.price : null,
-  };
+  const after = await draftValues(deps, input);
   // Only what a person typed is listed in the audit log; vendor and price follow the part number.
   const typed: { field: "partNo" | "quantity" | "reason"; before: string; after: string }[] = [
     { field: "partNo", before: draft.partNo, after: after.partNo },

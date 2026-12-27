@@ -24,7 +24,10 @@ export async function readScanPages(pdf: PDFDocumentProxy, pages: readonly numbe
     for (const page of pages) {
       const source = await pdf.getPage(page);
       const natural = source.getViewport({ scale: 1 });
-      const viewport = source.getViewport({ scale: Math.min(2.6, 2048 / Math.max(natural.width, natural.height)) });
+      // Extra upscaling blurs characters on small slips. Give full-page invoices
+      // about 200 dpi for fine print, with a hard limit on the longest edge.
+      const longest = Math.max(natural.width, natural.height);
+      const viewport = source.getViewport({ scale: longest < 792 ? 2.6 : Math.min(3, 2400 / longest) });
       const { width, height } = viewport;
       const canvas = factory.create(Math.ceil(width), Math.ceil(height));
       try {

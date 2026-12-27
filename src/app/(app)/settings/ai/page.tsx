@@ -6,12 +6,12 @@ import { formatDateTime } from "@/domain/time";
 import { providerCheckState } from "@/services/providerCheck";
 import { CheckButton } from "./CheckButton";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { canOpen } from "@/domain/access";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
-import { settingsOf } from "@/services/applicationSettings";
-import { getDeps } from "@/services/deps";
+import { numberBounds } from "../numberInput";
+import { settingsOf, settingsSchema } from "@/services/applicationSettings";
 import { runProviderCheck, saveSettings, updateKey } from "./actions";
 import styles from "./settings.module.css";
 
@@ -21,15 +21,14 @@ const tasks = [
   ["reminders", "Reminder drafts", "Let Finance request a rewrite of a reminder. A person reviews and sends the draft."],
 ] as const;
 const timing = [
-  ["documentAlertWindowHours", "Missing document warning", "hours before due", 1, 720],
-  ["shipDateAlertDays", "Ship date warning", "days before shipping", 0, 60],
-  ["latePaymentAfterDays", "Late payment reminder", "days waiting", 1, 90],
-  ["suggestedShipLeadDays", "Suggested shipping lead time", "days after receipt", 0, 90],
+  ["documentAlertWindowHours", "Missing document warning", "hours before due"],
+  ["shipDateAlertDays", "Ship date warning", "days before shipping"],
+  ["latePaymentAfterDays", "Late payment reminder", "days waiting"],
+  ["suggestedShipLeadDays", "Suggested shipping lead time", "days after receipt"],
 ] as const;
 
 export default async function AiSettingsPage({ searchParams }: PageProps<"/settings/ai">) {
-  const member = await requireArea("settings");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("settings");
   const { config, keys } = deps;
   const prefs = settingsOf(config);
   const ai = config.ai;
@@ -111,7 +110,7 @@ export default async function AiSettingsPage({ searchParams }: PageProps<"/setti
             <p>API keys stay on the server. Changing providers affects new requests only.</p>
             {!keys && <p>Key storage is unavailable in this workspace. Check the Parameter Store configuration.</p>}
             <label htmlFor="dailyCalls">Daily request limit per provider</label>
-            <input id="dailyCalls" name="dailyCalls" type="number" min="0" max="100" required defaultValue={prefs.dailyCalls} />
+            <input id="dailyCalls" name="dailyCalls" type="number" {...numberBounds(settingsSchema.shape.dailyCalls)} required defaultValue={prefs.dailyCalls} />
             <p>Set 0 to pause all calls. Failed attempts count. Deployment limits still apply.</p>
             <details>
               <summary>Model IDs</summary>
@@ -138,10 +137,10 @@ export default async function AiSettingsPage({ searchParams }: PageProps<"/setti
         <section className="card">
           <h2>Workflow defaults</h2>
           <div className={styles.timing}>
-            {timing.map(([key, label, unit, min, max]) => (
+            {timing.map(([key, label, unit]) => (
               <div key={key}>
                 <label htmlFor={key}>{label}</label>
-                <input id={key} name={key} type="number" required min={min} max={max} defaultValue={prefs[key]} aria-describedby={key + "-unit"} />
+                <input id={key} name={key} type="number" required {...numberBounds(settingsSchema.shape[key])} defaultValue={prefs[key]} aria-describedby={key + "-unit"} />
                 <small id={key + "-unit"}>{unit}</small>
               </div>
             ))}

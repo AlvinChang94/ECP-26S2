@@ -2,7 +2,7 @@
 // Who calls it: templates/index.ts, through the default extractor. Learnt from Spectra's sample documents (October 2026).
 // To extend: if Navision's print layout changes, adjust the patterns here and run `npm run test:golden:spectra`.
 import type { PdfLine, PdfText, PdfTextItem } from "../../pdfText";
-import { allText, findLine, type Found, found, type LayoutTemplate, matchItem, partNumberOf, plain, valueAfter, valueBelow, valueOnNextLine } from "./helpers";
+import { findLine, type Found, found, type LayoutTemplate, matchItem, partNumberOf, plain, valueAfter, valueBelow, valueOnNextLine } from "./helpers";
 
 const SO_NUMBER = /^SO-\d{6,}$/;
 const QUANTITY = /^\d[\d,]*(\.\d*)?$/;
@@ -70,7 +70,7 @@ function itemRows(text: PdfText, quantityColumn: 0 | 1): Record<string, Found | 
 export const spectraProformaInvoice: LayoutTemplate = {
   name: "Spectra's Navision proforma invoice (sales order)",
   type: "proforma_invoice",
-  matches: (text) => /PROFORMA INVOICE/.test(allText(text)) && /Sales Order No\./.test(allText(text)),
+  markers: [/PROFORMA INVOICE/, /Sales Order No\./],
   read(text) {
     const references = orderReferences(text);
     return {
@@ -90,7 +90,7 @@ export const spectraProformaInvoice: LayoutTemplate = {
 export const spectraCommercialInvoice: LayoutTemplate = {
   name: "Spectra's Navision commercial invoice",
   type: "vendor_invoice",
-  matches: (text) => /COMMERCIAL INVOICE/.test(allText(text)) && /SI-\d{6,}/.test(allText(text)),
+  markers: [/COMMERCIAL INVOICE/, /SI-\d{6,}/],
   read(text) {
     const references = orderReferences(text);
     return {
@@ -113,7 +113,7 @@ export const spectraCommercialInvoice: LayoutTemplate = {
 export const spectraPackingList: LayoutTemplate = {
   name: "Spectra's Navision packing list",
   type: "packing_list",
-  matches: (text) => /PACKING LIST/.test(allText(text)) && /SI-\d{6,}/.test(allText(text)) && /Ship Via/.test(allText(text)),
+  markers: [/PACKING LIST/, /SI-\d{6,}/, /Ship Via/],
   read(text) {
     // Rows: "300 | ITEM-002 TRAY" or "20. | ITEM-003" with "Model No ITEM-003" on the next line:
     // the current-shipment quantity, then the item number (and any words after it).

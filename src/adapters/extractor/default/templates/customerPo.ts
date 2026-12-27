@@ -2,7 +2,7 @@
 // Who calls it: templates/index.ts, through the default extractor. Learnt from a customer PO in Spectra's sample documents.
 // To extend: another customer's PO layout gets its own template file; keep this one for this layout only.
 import type { PdfText } from "../../pdfText";
-import { allText, findLine, type Found, found, type LayoutTemplate, matchItem, plain, valueAfter, valueBelow } from "./helpers";
+import { findLine, type Found, found, type LayoutTemplate, matchItem, plain, valueAfter, valueBelow } from "./helpers";
 
 /** The ship-to address: the lines under the customer's name in the SHIP TO column, joined. */
 function shipToAddress(text: PdfText): Found | null {
@@ -43,10 +43,7 @@ function itemRows(text: PdfText): Record<string, Found | null>[] {
 export const customerPoWithSupplierBlock: LayoutTemplate = {
   name: "customer purchase order (SUPPLIER and SHIP TO blocks, Part # under each line)",
   type: "customer_po",
-  matches: (text) => {
-    const all = allText(text);
-    return /PURCHASE ORDER/.test(all) && /Purchase Order No\./.test(all) && /SUPPLIER/.test(all) && /Spectra Innovations/i.test(all);
-  },
+  markers: [/PURCHASE ORDER/, /Purchase Order No\./, /SUPPLIER/, /Spectra Innovations/i],
   read(text) {
     return {
       header: {

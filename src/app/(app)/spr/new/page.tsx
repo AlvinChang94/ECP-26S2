@@ -5,22 +5,20 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam } from "@/app/_lib/highlights";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { NavisionReference } from "@/components/NavisionReference";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { displayMoney, formatMoney, marginPercent, parseQuantity, toMoney } from "@/domain/money";
-import { getDeps } from "@/services/deps";
 import { lookupPart } from "@/services/spr";
 import { createSprAction } from "../actions";
 
 export default async function NewSprPage(props: PageProps<"/spr/new">) {
   const searchParams = await props.searchParams;
-  const member = await requireArea("spr");
+  const { member, deps } = await areaPage("spr");
   const partNo = (oneParam(searchParams.partNo) ?? "").trim();
   const quantityText = oneParam(searchParams.quantity) ?? "";
   const orderNo = oneParam(searchParams.orderNo) ?? "";
-  const deps = await getDeps();
   if (member.role !== "product_manager") notFound();
   const part = partNo ? await lookupPart(deps, partNo) : null;
   const quantity = parseQuantity(quantityText);

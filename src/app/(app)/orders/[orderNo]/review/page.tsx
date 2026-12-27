@@ -5,7 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam, toHighlights } from "@/app/_lib/highlights";
-import { actorOf, requireArea } from "@/app/_lib/session";
+import { actorOf, areaPage } from "@/app/_lib/session";
 import { FlagCard, SeverityBadge } from "@/components/FlagCard";
 import { NavisionReference } from "@/components/NavisionReference";
 import { Notices } from "@/components/Notices";
@@ -19,7 +19,6 @@ import type { FlagWithDecision } from "@/domain/flags";
 import { diffPoVersions } from "@/domain/po/amend";
 import { toCustomerPo } from "@/domain/po/types";
 import { displayMoney } from "@/domain/money";
-import { getDeps } from "@/services/deps";
 import { loadDocument } from "@/services/documents";
 import { UserError } from "@/services/errors";
 import { loadPoReview, type PoReview } from "@/services/poReview";
@@ -38,8 +37,7 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
   const searchParams = await props.searchParams;
   const selectedField = oneParam(searchParams.field);
   const versionId = oneParam(searchParams.version) ?? undefined;
-  const member = await requireArea("poReview");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("poReview");
 
   let review: PoReview;
   try {

@@ -2,18 +2,16 @@
 // Who calls it: the "Alias memory" link in the sidebar.
 // To extend: an alias is only ever a suggestion on a later PO; a person always confirms it there.
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { listAliases } from "@/services/poEdit";
 import { removeAliasAction } from "./actions";
 
 export default async function AliasesPage(props: PageProps<"/aliases">) {
   const searchParams = await props.searchParams;
-  const member = await requireArea("aliases");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("aliases");
   const aliases = await listAliases(deps);
 
   return (

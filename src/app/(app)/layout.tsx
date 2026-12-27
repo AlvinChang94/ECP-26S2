@@ -3,12 +3,11 @@
 // To extend: add a sidebar link to NAVIGATION below when you add a screen, with the area it belongs to (see the developer guide recipe).
 import { APP_NAME } from "@/domain/organization";
 import type { ReactNode } from "react";
-import { requireStaff } from "@/app/_lib/session";
+import { requireStaff, requestDeps } from "@/app/_lib/session";
 import { NavLink } from "@/components/NavLink";
 import { type Area, canOpen } from "@/domain/access";
 import { ROLE_LABELS } from "@/domain/audit";
 import { formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 
 /** Each link names the area it belongs to; each user sees only the links of the areas its role uses (src/domain/access.ts). */
 const NAVIGATION: { group: string; links: { href: string; label: string; area: Area }[] }[] = [
@@ -44,7 +43,7 @@ const NAVIGATION: { group: string; links: { href: string; label: string; area: A
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const member = await requireStaff();
-  const deps = await getDeps();
+  const deps = await requestDeps();
   return (
     <div className="shell">
       <aside className="sidebar">

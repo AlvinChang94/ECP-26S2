@@ -3,14 +3,13 @@ import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
 import { randomUUID } from "node:crypto";
 import { canOpenPath, mayUpload, suggestedDocumentType } from "@/domain/access";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { TypeBadge } from "@/components/TypeBadge";
 import { DOCUMENT_SPECS, DOCUMENT_TYPES } from "@/domain/documents";
 import { formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { listDocuments } from "@/services/intake";
 import { confirmTypeAction, removeDocumentAction } from "./actions";
 
@@ -25,8 +24,7 @@ function routeLink(document: { id: string; routedKind: string | null; routedId: 
 
 export default async function InboxPage(props: PageProps<"/inbox">) {
   const searchParams = await props.searchParams;
-  const member = await requireArea("inbox");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("inbox");
   const documents = await listDocuments(deps, 100, member.role);
 
   return (

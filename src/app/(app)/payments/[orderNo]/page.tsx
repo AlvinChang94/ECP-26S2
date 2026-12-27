@@ -6,7 +6,7 @@ import { canOpen } from "@/domain/access";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam, toHighlights } from "@/app/_lib/highlights";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { FlagCard } from "@/components/FlagCard";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
@@ -18,7 +18,6 @@ import { DOCUMENT_SPECS } from "@/domain/documents";
 import { displayMoney } from "@/domain/money";
 import { formatDateTime } from "@/domain/time";
 import { listOrderTimeline } from "@/services/audit";
-import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { getPaymentDetail, type PaymentDetail } from "@/services/payments";
 import { confirmPaidAction, draftReminderAction, editProofAction, rewordReminderAction, sendReminderAction } from "../actions";
@@ -29,8 +28,7 @@ const PAYMENT_ACTIONS = new Set(["proof_matched", "proof_linked", "payment_confi
 export default async function PaymentPage(props: PageProps<"/payments/[orderNo]">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const member = await requireArea("payments");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("payments");
 
   let detail: PaymentDetail;
   try {

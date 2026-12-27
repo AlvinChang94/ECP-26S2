@@ -57,6 +57,7 @@ describe("administrator provider checks", () => {
     expect(body.text.format).toMatchObject({ name: "check", strict: true });
     expect(body.store).toBe(false);
     expect(await providerCheckState(deps)).toMatchObject({ used: 1, last: { passed: true }, blocked: null });
+    expect(await deps.db.aiReading.findFirstOrThrow()).toMatchObject({ inputTokens: 20, outputTokens: 10, proposals: null });
     expect(await (await withApplicationSettings(deps)).llm?.readStructured(reminder)).toEqual({ text: "Updated" });
     expect((await providerCheckState(deps)).blocked).toMatch(/limit reached/);
     await expect(probe()).rejects.toThrow(/not sent/);

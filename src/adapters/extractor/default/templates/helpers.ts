@@ -14,7 +14,8 @@ export type LayoutTemplate = {
   /** Shown to staff as the reason for the detected type, for example "Spectra's Navision proforma invoice". */
   name: string;
   type: DocumentType;
-  matches(text: PdfText): boolean;
+  markers: RegExp[];
+  scannedCover?: boolean;
   /** Header fields by key, and one record per table row (keys are the type's line-field keys). */
   read(text: PdfText): { header: Record<string, Found | null>; rows: Record<string, Found | null>[] };
 };
@@ -25,10 +26,6 @@ export type LayoutTemplate = {
  */
 export function plain(text: string): string {
   return text.normalize("NFKC").replace(/\s+/g, " ").trim();
-}
-
-export function allText(text: PdfText): string {
-  return plain(text.fullText);
 }
 
 export function found(item: PdfTextItem | undefined, value?: string): Found | null {

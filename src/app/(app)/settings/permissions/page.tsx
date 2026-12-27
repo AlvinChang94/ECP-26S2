@@ -1,19 +1,18 @@
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { AREAS, areaNames, staffRoles, supportedArea } from "@/domain/access";
 import { ROLE_LABELS } from "@/domain/audit";
 import type { StaffRole } from "@/domain/navision";
-import { getDeps } from "@/services/deps";
 import { addRole, editRole, updatePermissions } from "./actions";
 import styles from "../policy.module.css";
 
 export default async function PermissionsPage({ searchParams }: PageProps<"/settings/permissions">) {
-  await requireArea("settings");
-  const { db } = await getDeps();
+  const { deps } = await areaPage("settings");
+  const { db } = deps;
   const rows = await db.accessRole.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { members: true } } } });
   const roles = rows.map(row => ({ ...row, areas: JSON.parse(row.areas) as string[] }));
   return (

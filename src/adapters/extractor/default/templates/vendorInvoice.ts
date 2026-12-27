@@ -2,7 +2,7 @@
 // Who calls it: templates/index.ts, through the default extractor (story 5, incoming goods). Learnt from a vendor invoice in Spectra's samples.
 // To extend: another vendor's layout gets its own template file.
 import type { PdfText } from "../../pdfText";
-import { allText, findLine, type Found, found, type LayoutTemplate, matchItem, plain, valueAfter, withoutAsterisks } from "./helpers";
+import { findLine, type Found, found, type LayoutTemplate, matchItem, plain, valueAfter, withoutAsterisks } from "./helpers";
 
 function itemRows(text: PdfText): Record<string, Found | null>[] {
   const header = findLine(text, /^Customer P\/O No\.$/);
@@ -29,7 +29,7 @@ function itemRows(text: PdfText): Record<string, Found | null>[] {
 export const vendorTaxInvoice: LayoutTemplate = {
   name: "vendor tax invoice with a Customer P/O No. column",
   type: "vendor_invoice",
-  matches: (text) => /TAX INVOICE/.test(allText(text)) && /Customer P\/O No\./.test(allText(text)),
+  markers: [/TAX INVOICE/, /Customer P\/O No\./],
   read(text) {
     const rows = itemRows(text);
     const titleLine = findLine(text, /^TAX INVOICE$/);

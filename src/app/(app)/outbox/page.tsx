@@ -2,20 +2,18 @@
 // Who calls it: the "Outbox" link in the sidebar.
 // To extend: new notification types appear here automatically once a service sends them (see the guide recipe).
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { NOTIFICATION_TYPES } from "@/domain/notifications";
 import { formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { listOutbox, notificationLabel } from "@/services/outbox";
 
 export default async function OutboxPage(props: PageProps<"/outbox">) {
   const searchParams = await props.searchParams;
   const type = typeof searchParams.type === "string" ? searchParams.type : "";
-  const member = await requireArea("outbox");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("outbox");
   const messages = await listOutbox(deps, { type: type || undefined, recipient: member });
 
   return (

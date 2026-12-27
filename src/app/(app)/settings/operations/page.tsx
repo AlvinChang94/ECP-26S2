@@ -1,26 +1,25 @@
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
-import { currencies, timeZones, type Operations } from "@/domain/operations";
+import { numberBounds } from "../numberInput";
+import { currencies, operationsSchema, timeZones, type Operations } from "@/domain/operations";
 import { NavisionReference } from "@/components/NavisionReference";
-import { getDeps } from "@/services/deps";
 import { updateOperations } from "./actions";
 import styles from "../policy.module.css";
 
 type NumberField = { [K in keyof Operations]: Operations[K] extends number ? K : never }[keyof Operations];
 
 export default async function OperationsPage({ searchParams }: PageProps<"/settings/operations">) {
-  await requireArea("settings");
-  const deps = await getDeps();
+  const { deps } = await areaPage("settings");
   const { config } = deps;
-  function numberInput(key: NumberField, label: string, unit: string, min: number, max: number) {
+  function numberInput(key: NumberField, label: string, unit: string) {
     return (
       <div>
         <label htmlFor={key}>{label}</label>
         <div className={styles.quantity}>
-          <input id={key} name={key} type="number" required min={min} max={max} defaultValue={config[key]} aria-describedby={key + "-unit"} />
+          <input id={key} name={key} type="number" required {...numberBounds(operationsSchema.shape[key])} defaultValue={config[key]} aria-describedby={key + "-unit"} />
           <span id={key + "-unit"}>{unit}</span>
         </div>
       </div>
@@ -50,7 +49,7 @@ export default async function OperationsPage({ searchParams }: PageProps<"/setti
               </select>
               <small>Used only when no currency is available.</small>
             </div>
-            <div>{numberInput("idleTimeoutMinutes", "Session idle timeout", "minutes", 1, 1440)}
+            <div>{numberInput("idleTimeoutMinutes", "Session idle timeout", "minutes")}
               <small>Web sessions still expire with the Cognito token.</small></div>
           </div>
         </section>
@@ -59,9 +58,9 @@ export default async function OperationsPage({ searchParams }: PageProps<"/setti
           <div className={styles.heading}><h2>SPR approvals</h2>
             <p>New submissions and appeals use this schedule. Each new link has its own validity period.</p></div>
           <div className={styles.fields}>
-            {numberInput("approvalLinkTtlHours", "Link validity", "hours", 1, 720)}
-            {numberInput("sprEscalationHours", "Hand over to stand-in", "hours", 1, 8760)}
-            {numberInput("sprLapseHours", "Check for expired links", "hours", 1, 8760)}
+            {numberInput("approvalLinkTtlHours", "Link validity", "hours")}
+            {numberInput("sprEscalationHours", "Hand over to stand-in", "hours")}
+            {numberInput("sprLapseHours", "Check for expired links", "hours")}
             <div className={styles.wide}>
               <label htmlFor="sprReminderHours">Reminder hours after submission</label>
               <input type="text" id="sprReminderHours" name="sprReminderHours" defaultValue={config.sprReminderHours.join(", ")} maxLength={100} />
@@ -88,11 +87,11 @@ export default async function OperationsPage({ searchParams }: PageProps<"/setti
           <div className={styles.heading}><h2>Document intake</h2>
             <p>Below the threshold, staff choose the document type. All proposals still need confirmation.</p></div>
           <div className={styles.fields}>
-            {numberInput("confidenceThreshold", "Type confidence", "%", 0, 100)}
-            {numberInput("maxUploadMiB", "Maximum PDF size", "MiB", 1, 25)}
-            {numberInput("maxPdfPages", "Maximum pages", "pages", 1, 100)}
+            {numberInput("confidenceThreshold", "Type confidence", "%")}
+            {numberInput("maxUploadMiB", "Maximum PDF size", "MiB")}
+            {numberInput("maxPdfPages", "Maximum pages", "pages")}
           </div>
-          <small>Uploads accept up to 25 MiB and 100 pages. Inbound email has a separate 15 MiB ceiling.</small>
+          <small>Uploads accept up to {operationsSchema.shape.maxUploadMiB.maxValue} MiB and {operationsSchema.shape.maxPdfPages.maxValue} pages. Inbound email has a separate 15 MiB ceiling.</small>
         </section>
         <div className={styles.actions}><button className="btn" type="submit">Save business settings</button></div>
       </form>

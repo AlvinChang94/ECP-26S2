@@ -4,21 +4,19 @@
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
 import { canReadSpr } from "@/domain/access";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { SprStatusBadge } from "@/components/spr/SprFacts";
 import { displayMoney, formatMoney, toMoney } from "@/domain/money";
 import { leaveCovering } from "@/domain/spr/stateMachine";
 import { businessDate, formatDate, formatDateTime, hoursBetween } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { isApproverAway, listApproverLeave, listSprs, listSuggestedSprs, staffDirectory } from "@/services/spr";
 import { addLeaveAction, removeLeaveAction, setAwayAction } from "./actions";
 
 export default async function SprListPage(props: PageProps<"/spr">) {
   const searchParams = await props.searchParams;
-  const member = await requireArea("spr");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("spr");
   const suggestions = member.role !== "product_manager" ? [] : await listSuggestedSprs(deps);
   const sprs = (await listSprs(deps)).filter((spr) => canReadSpr(member, spr));
   const now = deps.clock.now();

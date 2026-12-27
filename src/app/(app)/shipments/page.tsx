@@ -4,14 +4,13 @@
 import Link from "next/link";
 import { canOpen } from "@/domain/access";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { FlagCard } from "@/components/FlagCard";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { ShipmentStatusBadge } from "@/components/ShipmentBadges";
 import { documentTypeLabel } from "@/domain/documents";
 import { describeTimeUntil, formatDateTime } from "@/domain/time";
-import { getDeps } from "@/services/deps";
 import { listShipments, listUnmatchedDocuments, type ShipmentView, summarizeShipments } from "@/services/shipments";
 import { linkDocumentAction, trackShipmentAction } from "./actions";
 
@@ -24,8 +23,7 @@ function checklistSummary(view: ShipmentView): string {
 
 export default async function ShipmentsPage(props: PageProps<"/shipments">) {
   const searchParams = await props.searchParams;
-  const member = await requireArea("shipments");
-  const deps = await getDeps();
+  const { member, deps } = await areaPage("shipments");
   const now = deps.clock.now();
   const shipments = await listShipments(deps, now);
   const unmatched = member.role === "purchase" && canOpen(member, "inbox", deps.config.roleAccess) ? await listUnmatchedDocuments(deps) : [];

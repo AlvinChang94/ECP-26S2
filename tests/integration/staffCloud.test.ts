@@ -937,6 +937,19 @@ describe("document worker", () => {
     expect(reviewScanFields(fields).map(field => field.value)).toEqual([null, null, "PI-0007", null]);
   });
 
+  it("keeps local payment fields visible when there are no safe AI tokens", async () => {
+    const { db, config } = workspace.deps;
+    const text = { pageCount: 1, lines: [], items: [], fullText: "" };
+    const fields = [{ key: "reference", value: "Bank-specific code", page: 1, bbox: null, confidence: 0.97 }];
+    const invoke = vi.fn();
+    const result = await proposePayment(db, text, "local", fields, config.ai, invoke);
+    expect(result.fields).toEqual(fields);
+    expect(result.note).toContain("Verify the extracted fields");
+    expect((await proposePayment(db, text, "empty", [], config.ai, invoke)).note).toContain("Enter them from the PDF");
+    expect(invoke).not.toHaveBeenCalled();
+    expect(await db.aiReading.count()).toBe(0);
+  });
+
   it("only accepts grounded model spans and never submits names or raw bank details", async () => {
     const text = await readPdfText(await proof());
     const spans = paymentSpans(text);

@@ -12,7 +12,7 @@ import { KEY_PREFIX, resolveCredentials } from "./credentials";
 import { requireThat, UserError } from "./errors";
 
 export const SETTINGS_PREFIX = "application.";
-const settingsSchema = aiPreferences.extend({
+export const settingsSchema = aiPreferences.extend({
   showMargin: z.boolean(),
   documentAlertWindowHours: z.number().int().min(1).max(720),
   shipDateAlertDays: z.number().int().min(0).max(60),

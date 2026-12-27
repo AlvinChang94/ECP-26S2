@@ -11,6 +11,7 @@ import { toFields } from "./templates/helpers";
 
 /** A recognised layout is a strong signal, but a person still confirms the type. */
 const TEMPLATE_CONFIDENCE = 0.97;
+const SCAN_CONFIDENCE = 0.7;
 
 export class DefaultExtractor implements DocumentExtractor {
   constructor(private readonly readText = readPdfText) {}
@@ -24,7 +25,8 @@ export class DefaultExtractor implements DocumentExtractor {
     const text = await this.read(pdf);
     const template = findTemplate(text);
     if (template) {
-      return { type: template.type, confidence: TEMPLATE_CONFIDENCE, reasons: [`The layout is recognised: ${template.name}.`] };
+      const confidence = template.scannedCover ? SCAN_CONFIDENCE : TEMPLATE_CONFIDENCE;
+      return { type: template.type, confidence, reasons: [`The layout is recognised: ${template.name}.`] };
     }
     return classifyText(text);
   }
@@ -35,7 +37,9 @@ export class DefaultExtractor implements DocumentExtractor {
     const template = findTemplate(text);
     if (template && template.type === type) {
       const { header, rows } = template.read(text);
-      return { type, fields: toFields(type, header, rows) };
+      const fields = toFields(type, header, rows);
+      if (template.scannedCover) for (const field of fields) field.confidence = Math.min(SCAN_CONFIDENCE, field.confidence);
+      return { type, fields };
     }
     return { type, fields: parseByLayout(text, type) };
   }

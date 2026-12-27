@@ -1,18 +1,17 @@
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { ROLE_LABELS } from "@/domain/audit";
 import type { StaffRole } from "@/domain/navision";
-import { getDeps } from "@/services/deps";
 import { addUser, routeApprovals, updateUser } from "./actions";
 import styles from "../policy.module.css";
 
 export default async function UsersPage({ searchParams }: PageProps<"/settings/users">) {
-  const current = await requireArea("settings");
-  const { auth, db, config, navision } = await getDeps();
+  const { member: current, deps } = await areaPage("settings");
+  const { auth, db, config, navision } = deps;
   const [roles, users, directory] = await Promise.all([
     db.accessRole.findMany({ orderBy: { name: "asc" } }),
     db.staffBinding.findMany({ orderBy: { name: "asc" }, select: { staffId: true, username: true, name: true,

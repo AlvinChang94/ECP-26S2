@@ -2,7 +2,7 @@
 // Who calls it: templates/index.ts, through the default extractor (story 5's required documents).
 // To extend: a bill of lading or another forwarder's waybill gets its own template; keep the field keys of DOCUMENT_SPECS.
 import type { PdfText } from "../../pdfText";
-import { allText, findLine, type Found, found, type LayoutTemplate, plain, valueAfter, valueBelow } from "./helpers";
+import { findLine, type Found, found, type LayoutTemplate, plain, valueAfter, valueBelow } from "./helpers";
 
 /** The first item in the left-hand column within a few lines below a label (waybill boxes put the value under the box title). */
 function leftValueBelow(text: PdfText, label: RegExp, maxLinesDown = 6, maxX = 0.2): Found | null {
@@ -18,7 +18,7 @@ function leftValueBelow(text: PdfText, label: RegExp, maxLinesDown = 6, maxX = 0
 export const houseAirWaybill: LayoutTemplate = {
   name: "forwarder's house air waybill (HAWB)",
   type: "awb_bl",
-  matches: (text) => /HAWB NO/.test(allText(text)) && /AIR WAYBILL/.test(allText(text)),
+  markers: [/HAWB NO/, /AIR WAYBILL/],
   read(text) {
     const piecesHeader = findLine(text, /^Pieces$/);
     let pieces: Found | null = null;
@@ -47,7 +47,7 @@ export const houseAirWaybill: LayoutTemplate = {
 export const cargoClearancePermit: LayoutTemplate = {
   name: "Singapore Customs cargo clearance permit",
   type: "import_permit",
-  matches: (text) => /CARGO CLEARANCE PERMIT/.test(allText(text)) && /PERMIT NO/.test(allText(text)),
+  markers: [/CARGO CLEARANCE PERMIT/, /PERMIT NO/],
   read(text) {
     // "VALIDITY PERIOD | : | 06/10/2026 | -" and the end date on the next line, in the same column.
     const validity = findLine(text, /^VALIDITY PERIOD$/);

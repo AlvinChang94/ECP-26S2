@@ -3,7 +3,7 @@
 // To extend: once the type is confirmed the work continues on the routed page (order review, payments or shipment).
 import { ReadingStatus } from "@/components/ReadingStatus";
 import { mayReadDocument, mayUpload, suggestedDocumentType } from "@/domain/access";
-import { requireArea } from "@/app/_lib/session";
+import { areaPage } from "@/app/_lib/session";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
@@ -19,17 +19,15 @@ import { fieldLabel, findFieldSpec, lineKey } from "@/domain/fields";
 import { displayMoney, formatMoney, parseMoney } from "@/domain/money";
 import { formatDateTime } from "@/domain/time";
 import { listEntityTimeline } from "@/services/audit";
-import { getDeps } from "@/services/deps";
 import { loadDocument, type LoadedDocument } from "@/services/documents";
 import { UserError } from "@/services/errors";
 import { needsTyping } from "@/services/intake";
 
 export default async function DocumentPage(props: PageProps<"/documents/[id]">) {
-  const member = await requireArea("inbox");
+  const { member, deps } = await areaPage("inbox");
   const { id } = await props.params;
   const searchParams = await props.searchParams;
   const selectedField = oneParam(searchParams.field);
-  const deps = await getDeps();
 
   let loaded: LoadedDocument;
   try {

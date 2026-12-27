@@ -1,6 +1,6 @@
 // What: end-to-end tests for story 3 (raise an SPR from a part number, approve it through a signed link): one happy path and one failure path.
 // Who calls it: `npm run test:e2e`.
-// To extend: the approver has no login. She is played by opening the link from the Outbox in a second browser context without a persona.
+// The approver needs a signed link and a separate authenticated staff session.
 import { expect, test } from "@playwright/test";
 import { successNotice, signInAs } from "./helpers";
 
@@ -28,9 +28,12 @@ test.describe("Story 3: SPR from a part number, approved through a signed link",
     const link = await message.locator("a[href*='/approve/']").first().getAttribute("href");
     expect(link).toContain("/approve/");
 
-    // Janet opens the link with no persona and no login, sees the evidence and approves.
-    const anonymous = await browser.newContext();
+    // An anonymous visit must go to login before Janet can view any evidence.
+    const anonymous = await browser.newContext({ baseURL: "http://localhost:3217" });
     const approver = await anonymous.newPage();
+    await approver.goto(link as string);
+    await expect(approver).toHaveURL(/\/auth\/login\?/);
+    await signInAs(approver, "janet");
     await approver.goto(link as string);
     await expect(approver.getByTestId("evidence-stock")).toBeVisible();
     await approver.locator("textarea[name=remarks]").fill("Approved, please confirm the delivery date");
@@ -63,8 +66,9 @@ test.describe("Story 3: SPR from a part number, approved through a signed link",
     const link = (await message.locator("a[href*='/approve/']").first().getAttribute("href")) as string;
     const tampered = link.slice(0, -1) + (link.endsWith("A") ? "B" : "A");
 
-    const anonymous = await browser.newContext();
+    const anonymous = await browser.newContext({ baseURL: "http://localhost:3217" });
     const visitor = await anonymous.newPage();
+    await signInAs(visitor, "janet");
     await visitor.goto(tampered);
     await expect(visitor.getByTestId("link-closed")).toBeVisible();
     await expect(visitor.getByTestId("approve-spr")).toHaveCount(0);

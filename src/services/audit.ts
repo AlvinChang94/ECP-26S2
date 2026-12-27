@@ -6,10 +6,11 @@ import type { FieldEdit } from "@/domain/fields";
 import type { Deps } from "./deps";
 
 /** Writes one audit event. The time always comes from the Clock. */
-export async function recordAudit(deps: Pick<Deps, "db" | "clock">, input: AuditInput): Promise<number> {
+export async function recordAudit(deps: { db: Pick<Deps["db"], "auditEvent">; clock: Deps["clock"] }, input: AuditInput): Promise<number> {
   const row = await deps.db.auditEvent.create({
     data: {
       at: deps.clock.now(),
+      actorId: input.actor.id ?? null,
       actorName: input.actor.name,
       actorRole: input.actor.role,
       action: input.action,
@@ -50,27 +51,38 @@ function toTimelineEntry(row: AuditRow): TimelineEntry {
 
 /** The field edits of one document, oldest first: the input for currentValues() and the history panel. */
 export async function listFieldEdits(deps: Pick<Deps, "db">, documentId: string): Promise<FieldEdit[]> {
+  return (await fieldEditsFor(deps, [documentId])).get(documentId) ?? [];
+}
+
+export async function fieldEditsFor(deps: Pick<Deps, "db">, ids: string[]) {
   const rows = await deps.db.auditEvent.findMany({
-    where: { entityType: "document", entityId: documentId, action: { in: ["field_edit", "field_undo"] } },
+    where: { entityType: "document", entityId: { in: ids }, action: { in: ["field_edit", "field_undo"] } },
     orderBy: { id: "asc" },
   });
-  return rows
-    .filter((row) => row.field !== null)
-    .map((row) => ({
+  const grouped = new Map<string, FieldEdit[]>();
+  for (const row of rows) {
+    if (row.field === null) continue;
+    const entries = grouped.get(row.entityId) ?? [];
+    entries.push({
       id: row.id,
-      field: row.field as string,
+      field: row.field,
       oldValue: row.oldValue,
       newValue: row.newValue,
       action: row.action as FieldEdit["action"],
       actorName: row.actorName,
       at: row.at,
       reason: row.reason,
-    }));
+    });
+    grouped.set(row.entityId, entries);
+  }
+  return grouped;
 }
 
 /** Everything that happened to one entity (a document, an SPR, a shipment), oldest first. */
-export async function listEntityTimeline(deps: Pick<Deps, "db">, entityType: string, entityId: string): Promise<TimelineEntry[]> {
-  const rows = await deps.db.auditEvent.findMany({ where: { entityType, entityId }, orderBy: { id: "asc" } });
+export async function listEntityTimeline(deps: Pick<Deps, "db">, entityType: string, entityId: string, documentIds: string[] = []): Promise<TimelineEntry[]> {
+  const entity = { entityType, entityId };
+  const where = documentIds.length ? { OR: [entity, { entityType: "document", entityId: { in: documentIds } }] } : entity;
+  const rows = await deps.db.auditEvent.findMany({ where, orderBy: { id: "asc" } });
   return rows.map(toTimelineEntry);
 }
 
@@ -89,18 +101,11 @@ export async function listOrderTimeline(deps: Pick<Deps, "db">, orderNo: string)
   return rows.map(toTimelineEntry);
 }
 
-export type AuditLogFilter = { entityType?: string; search?: string; limit?: number };
-
-/** The newest audit events first, for the audit log page. */
-export async function listAuditLog(deps: Pick<Deps, "db">, filter: AuditLogFilter = {}) {
-  const search = filter.search?.trim();
+/** System administrators see activity metadata, never document values or free text. */
+export async function listAuditLog(deps: Pick<Deps, "db">, filter: { entityType?: string; limit?: number } = {}) {
   return deps.db.auditEvent.findMany({
-    where: {
-      ...(filter.entityType ? { entityType: filter.entityType } : {}),
-      ...(search
-        ? { OR: [{ summary: { contains: search } }, { actorName: { contains: search } }, { entityId: { contains: search } }, { orderNo: { contains: search } }] }
-        : {}),
-    },
+    where: { entityType: filter.entityType },
+    select: { id: true, at: true, actorName: true, actorRole: true, action: true, entityType: true, orderNo: true, entityId: true },
     orderBy: { id: "desc" },
     take: filter.limit ?? 200,
   });

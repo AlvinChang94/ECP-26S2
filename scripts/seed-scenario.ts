@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { FakeClock } from "../src/adapters/clock";
-import type { Actor } from "../src/domain/audit";
+import { importSnapshot, snapshotSchema, StoredGateway } from "../src/adapters/navision/storedGateway";
 import { setLastUsedNumber } from "../src/services/counters";
 import type { Deps } from "../src/services/deps";
 import { recordDelivery } from "../src/services/fulfilment";
@@ -15,13 +15,20 @@ import { editField } from "../src/services/poEdit";
 import { assignShipment, trackShipment } from "../src/services/shipments";
 import { approveAndExport, approveCancellation, buildCancellationPreview, buildExportPreview } from "../src/services/poExport";
 import { createSpr, decideSpr, latestApprovalTokenFromOutbox, submitSpr } from "../src/services/spr";
-import { customerByName, DEMO_NOW } from "./sample-data/master";
+import { customerByName, DEMO_NOW, STAFF } from "./sample-data/master";
 import { SCENARIO_ORDERS, SCENARIO_PROOFS, SCENARIO_SHIPMENT_DOCS, scenarioOrder } from "./sample-data/scenario";
 
-const SAM: Actor = { name: "Sam Tan", role: "sales" };
-const PRIYA: Actor = { name: "Priya Nair", role: "product_manager" };
-const FARAH: Actor = { name: "Farah Lim", role: "finance" };
-const PETER: Actor = { name: "Peter Goh", role: "purchase" };
+function staff(id: string) {
+  const member = STAFF.staff.find(person => person.id === id);
+  if (!member) throw new Error("Missing synthetic staff member: " + id);
+  return member;
+}
+
+const SAM = staff("sam");
+const PRIYA = staff("priya");
+const FARAH = staff("farah");
+const PETER = staff("peter");
+const JANET = staff("janet");
 
 /** One thing that happened in the demo's past, at a simulated time. */
 type Step = { at: Date; label: string; run: () => Promise<void> };
@@ -145,7 +152,7 @@ function buildSteps(deps: Deps, seedDir: string): Step[] {
   const decide = async (sprNo: string, decision: "approve" | "reject", remarks: string): Promise<void> => {
     const token = await latestApprovalTokenFromOutbox(deps, sprNo);
     if (!token) throw new Error(`No approval link found in the Outbox for ${sprNo}`);
-    await decideSpr(deps, token, { decision, remarks });
+    await decideSpr(deps, token, { decision, remarks }, JANET);
   };
   const raise = async (expected: string, partNo: string, quantity: number, reason: string, sourceOrderNo: string | null, submit = true): Promise<void> => {
     const sprNo = await createSpr(deps, PRIYA, { partNo, quantity, reason, sourceOrderNo });
@@ -173,14 +180,14 @@ function buildSteps(deps: Deps, seedDir: string): Step[] {
   // SPR-0005: a draft that was never submitted.
   steps.push({ at: before(2), label: "SPR-0005: Priya saves a draft for NAS-2B", run: () => raise("SPR-0005", "NAS-2B", 6, "Open orders need 18 NAS enclosures and 12 are in stock.", null, false) });
 
-  // ---- Story 5: shipping documents arrive. Vendor documents are confirmed by Peter (purchase), outgoing ones by Sam (sales).
+  // ---- Story 5: Purchase handles shipping documents in both directions.
+  // The sender may be Sales, while the intake role remains Purchase.
   for (const entry of SCENARIO_SHIPMENT_DOCS) {
-    const actor = entry.reference.startsWith("PO-") ? PETER : SAM;
     steps.push({
       at: before(entry.arrivedHoursAgo),
       label: `${entry.reference}: ${entry.file} arrives by ${entry.channel}`,
       run: async () => {
-        const result = await ingestDocument(deps, actor, { bytes: read(entry.file), fileName: entry.file, channel: entry.channel, sender: entry.sender });
+        const result = await ingestDocument(deps, PETER, { bytes: read(entry.file), fileName: entry.file, channel: entry.channel, sender: entry.sender });
         documentIds.set(entry.file, result.documentId);
       },
     });
@@ -188,11 +195,11 @@ function buildSteps(deps: Deps, seedDir: string): Step[] {
     if (!entry.confirm) continue;
     steps.push({
       at: before(entry.arrivedHoursAgo, 15),
-      label: `${entry.reference}: ${actor.name} confirms the type of ${entry.file}`,
+      label: `${entry.reference}: ${PETER.name} confirms the type of ${entry.file}`,
       run: async () => {
         const documentId = documentIds.get(entry.file) as string;
         const document = await deps.db.document.findUniqueOrThrow({ where: { id: documentId } });
-        const route = await confirmDocumentType(deps, actor, documentId, parseDocumentType(document.detectedType));
+        const route = await confirmDocumentType(deps, PETER, documentId, parseDocumentType(document.detectedType));
         if (route.kind !== "shipment" || !route.routedId) throw new Error(`Seed expected ${entry.file} to join a shipment for ${entry.reference}`);
       },
     });
@@ -232,4 +239,23 @@ export async function seedDemoScenario(deps: Deps, clock: FakeClock, seedDir: st
   await setLastUsedNumber(deps, "order", highest);
   clock.set(DEMO_NOW);
   return `${steps.length} steps, ${SCENARIO_ORDERS.length} orders (${SCENARIO_ORDERS[0].orderNo} to ${SCENARIO_ORDERS[SCENARIO_ORDERS.length - 1].orderNo}).`;
+}
+
+/** Keep the historical reference version with the original approvals, even when
+ * the staff server later imports a newer snapshot for current lookups. */
+export async function seedStoredScenario(deps: Deps, clock: FakeClock, seedDir: string) {
+  const { config, db, files } = deps;
+  if (config.dataPack !== "synthetic" || !config.databaseUrl.startsWith("file:") ||
+      config.storage.backend !== "local" || config.notifier.kind !== "outbox" || config.queueUrl || config.tickUrl) {
+    throw new Error("The staff demo requires isolated synthetic data, SQLite, local files and the Outbox.");
+  }
+  const reference = Object.fromEntries(Object.keys(snapshotSchema.shape).map(name => {
+    const json = JSON.parse(readFileSync(path.join(config.navisionDir, name), "utf8"));
+    if (!json._note?.startsWith("SYNTHETIC SAMPLE DATA")) throw new Error("Unexpected reference source.");
+    return [name, json];
+  }));
+  const id = await importSnapshot(db, reference);
+  // Replay the historical directory before any live Cognito accounts are bound.
+  return seedDemoScenario({ ...deps, auth: null, config: { ...config, identity: null },
+    navision: new StoredGateway(db, files, id) }, clock, seedDir);
 }

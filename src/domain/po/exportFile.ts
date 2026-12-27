@@ -1,9 +1,9 @@
-// What: builds the exact file content that is written to Navision for a sales order or a new customer card.
+// What: builds the exact file content prepared for Navision for a sales order or a new customer card.
 // Who calls it: the export service (preview and approval) and the NavisionGateway (which checks the approved hash).
 // To extend: add a property to SalesOrderExport and set it in buildSalesOrderExport; the preview shows it automatically.
 import Decimal from "decimal.js";
 import { z } from "zod";
-import { formatMoney, lineTotal, parseMoney, parseQuantity, sumMoney } from "../money";
+import { DEFAULT_CURRENCY, formatMoney, lineTotal, parseMoney, parseQuantity, sumMoney } from "../money";
 import type { NavCustomer, NavItem } from "../navision";
 import { parseDateText } from "../time";
 import { activeLines, type CustomerPo } from "./types";
@@ -101,6 +101,7 @@ export function salesOrderFileName(orderNo: string, revision: number): string {
 }
 
 export type ExportBuildInput = {
+  fallbackCurrency?: string;
   orderNo: string;
   revision: number;
   status: "open" | "cancelled";
@@ -125,7 +126,8 @@ export function buildSalesOrderExport(input: ExportBuildInput): ExportBuildResul
   const { po } = input;
 
   if (!po.poNumber) problems.push("PO number is missing.");
-  const customerName = input.customer?.name ?? input.newCustomerCard?.name ?? null;
+  const pendingCard = input.customer?.customerNo === null ? input.customer : input.newCustomerCard;
+  const customerName = input.customer?.name ?? pendingCard?.name ?? null;
   if (!customerName) problems.push("Customer is not matched to Navision and no new customer card is proposed.");
 
   const promisedShipDate = parseDateText(po.promisedShipDate);
@@ -167,12 +169,12 @@ export function buildSalesOrderExport(input: ExportBuildInput): ExportBuildResul
       customer: {
         customerNo: input.customer?.customerNo ?? null,
         name: customerName as string,
-        newCustomerCardFile: input.newCustomerCard ? `customerCards/${customerCardFileName(input.newCustomerCard.name)}` : null,
+        newCustomerCardFile: pendingCard ? `customerCards/${customerCardFileName(pendingCard.name)}` : null,
       },
       customerPoNumber: po.poNumber as string,
       orderDate: parseDateText(po.orderDate),
       promisedShipDate,
-      currency: po.currency ?? input.customer?.currency ?? input.newCustomerCard?.currency ?? "USD",
+      currency: po.currency ?? input.customer?.currency ?? input.newCustomerCard?.currency ?? input.fallbackCurrency ?? DEFAULT_CURRENCY,
       paymentTerms: input.customer?.paymentTerms ?? input.newCustomerCard?.paymentTerms ?? "advance",
       lines,
       totalAmount: formatMoney(sumMoney(totals)),

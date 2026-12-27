@@ -4,8 +4,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { isFileNavisionGateway } from "@/adapters/navision/fileGateway";
-import { ExportConflictError, ExportNotApprovedError, type ExportApproval, type NavisionGateway } from "@/adapters/navision/gateway";
+import { ExportConflictError, ExportNotApprovedError, type ExportApproval } from "@/adapters/navision/gateway";
 import { sha256OfText } from "@/domain/hash";
 import { type CustomerCardExport, type SalesOrderExport, serializeExportFile } from "@/domain/po/exportFile";
 import { createWorkspace, type TestWorkspace } from "../helpers/workspace";
@@ -45,6 +44,26 @@ describe("reads", () => {
     expect((await navision.getItem("AB1234X"))?.description).toBe("USB-C docking station 11-in-1");
     expect(await navision.getItem("AB-1234X")).toBeNull();
     expect(await navision.getItem("ab1234x")).toBeNull();
+  });
+
+  it("combines each distinct ERP receipt, repeated lines and new parts without mixing purchase orders", async () => {
+    const { navision } = workspace.deps;
+    const file = path.join(workspace.navisionDir, "goodsReceipts.json");
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    const first = data.goodsReceipts.find((r: { poNumber: string }) => r.poNumber === "PO-9101");
+    const extra = { ...first, grNo: "GR-9101-B", receivedAt: "2026-11-14T11:30:00+08:00",
+      lines: [{ itemNo: "PC-4402", receivedQty: 2 }, { itemNo: "PC-4402", receivedQty: 3 }, { itemNo: "CD-77", receivedQty: 6 }] };
+    data.goodsReceipts.push(extra);
+    writeFileSync(file, JSON.stringify(data));
+    const batch = await navision.getGoodsReceipts(["PO-9101", "PO-9101", "missing"]);
+    expect([...batch.keys()]).toEqual(["PO-9101"]);
+    const totals = batch.get("PO-9101")!;
+    expect(totals.lines.map(row => row.receivedQty)).toEqual([100, 6]);
+    expect(totals).toMatchObject({ receiptNumbers: ["GR-9101", "GR-9101-B"], receivedAt: "2026-11-14T03:30:00.000Z",
+      lines: [{ itemNo: "PC-4402", importedQty: 100, recordedQty: 0 }, { itemNo: "CD-77", importedQty: 6, recordedQty: 0 }] });
+    data.goodsReceipts.reverse();
+    writeFileSync(file, JSON.stringify(data));
+    expect(await navision.getGoodsReceipt("PO-9101")).toEqual(totals);
   });
 
   it("suggests similar items without changing anything", async () => {
@@ -133,16 +152,6 @@ describe("writes", () => {
     expect(await workspace.deps.navision.getCustomerByName("Kathmandu Digital Hub")).toBeNull();
     const result = await workspace.deps.navision.createCustomerCard(card, approvalFor(card));
     expect(result.path).toBe("export/customerCards/kathmandu-digital-hub.json");
-    expect((await workspace.deps.navision.getCustomerByName("Kathmandu Digital Hub"))?.customerNo).toBe("(pending import)");
-  });
-});
-
-describe("isFileNavisionGateway (the Mock Navision page)", () => {
-  it("recognises the file stand-in even when the object comes from another copy of the class", () => {
-    expect(isFileNavisionGateway(workspace.deps.navision)).toBe(true);
-    // After Next.js reloads the code, the cached gateway is an instance of the old class: only its shape is the same.
-    const fromAnotherCopy = Object.assign(Object.create(null), { ...workspace.deps.navision, kind: "file-navision" }) as NavisionGateway;
-    expect(isFileNavisionGateway(fromAnotherCopy)).toBe(true);
-    expect(isFileNavisionGateway({} as NavisionGateway)).toBe(false);
+    expect(await workspace.deps.navision.getCustomerByName("Kathmandu Digital Hub")).toMatchObject({ customerNo: null });
   });
 });

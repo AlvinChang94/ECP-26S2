@@ -1,0 +1,128 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Invite-only OrderFlow staff login. No SMS or paid threat protection.
+Parameters:
+  WebOrigin:
+    Type: String
+    AllowedPattern: 'https://[a-z0-9.-]+|http://localhost:[0-9]{4,5}'
+    Description: External HTTPS origin or loopback for an SSM tunnel, without a trailing slash.
+  MobileCallback:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|https://[a-z0-9.-]+/[a-zA-Z0-9/_-]+'
+    Description: Optional claimed HTTPS redirect for a future native client.
+Conditions:
+  EnableMobile: !Not [!Equals [!Ref MobileCallback, ""]]
+
+Resources:
+  Staff:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub "${AWS::StackName}-staff"
+      UserPoolTier: ESSENTIALS
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      UsernameConfiguration: { CaseSensitive: false }
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - { Name: admin_only, Priority: 1 }
+      MfaConfiguration: "ON"
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 14
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 2
+  LoginDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref Staff
+      ManagedLoginVersion: 2
+      Domain: !Join ["-", ["orderflow", !Select [2, !Split ["/", !Ref "AWS::StackId"]]]]
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Staff
+      ClientName: OrderFlow-Web
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      SupportedIdentityProviders: [COGNITO]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      CallbackURLs: [!Sub "${WebOrigin}/auth/callback"]
+      LogoutURLs: [!Sub "${WebOrigin}/sign-in"]
+      AccessTokenValidity: 30
+      IdTokenValidity: 30
+      RefreshTokenValidity: 1
+      TokenValidityUnits: { AccessToken: minutes, IdToken: minutes, RefreshToken: days }
+  LoginStyle:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Properties:
+      UserPoolId: !Ref Staff
+      ClientId: !Ref WebClient
+      UseCognitoProvidedValues: true
+  MobileClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: EnableMobile
+    Properties:
+      UserPoolId: !Ref Staff
+      ClientName: OrderFlow-Native
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      SupportedIdentityProviders: [COGNITO]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      CallbackURLs: [!Ref MobileCallback]
+      AccessTokenValidity: 15
+      IdTokenValidity: 15
+      RefreshTokenValidity: 1
+      TokenValidityUnits: { AccessToken: minutes, IdToken: minutes, RefreshToken: days }
+  MobileStyle:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Condition: EnableMobile
+    Properties:
+      UserPoolId: !Ref Staff
+      ClientId: !Ref MobileClient
+      UseCognitoProvidedValues: true
+  Sales:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { UserPoolId: !Ref Staff, GroupName: sales }
+  Product:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { UserPoolId: !Ref Staff, GroupName: product_manager }
+  Approval:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { UserPoolId: !Ref Staff, GroupName: approver }
+  Finance:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { UserPoolId: !Ref Staff, GroupName: finance }
+  Purchase:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { UserPoolId: !Ref Staff, GroupName: purchase }
+  Administration:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties: { UserPoolId: !Ref Staff, GroupName: admin }
+Outputs:
+  PoolId:
+    Value: !Ref Staff
+  PoolArn:
+    Value: !GetAtt Staff.Arn
+  ClientId:
+    Value: !Ref WebClient
+  MobileClientId:
+    Condition: EnableMobile
+    Value: !Ref MobileClient
+  Domain:
+    Value: !Sub "https://${LoginDomain}.auth.${AWS::Region}.amazoncognito.com"
+  Origin:
+    Value: !Ref WebOrigin

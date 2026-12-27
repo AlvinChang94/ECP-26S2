@@ -1,9 +1,10 @@
 // What: the page of one SPR: its facts, who must decide, the reminder schedule, the evidence, messages and history.
 // Who calls it: links from the SPR list, the Outbox and order pages.
-// To extend: the vendor PO step after approval is a labelled STUB (see docs/ASSUMPTIONS.md, A2).
+
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
+import { canReadSpr } from "@/domain/access";
 import { requireArea } from "@/app/_lib/session";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
@@ -16,8 +17,9 @@ import { listEntityTimeline } from "@/services/audit";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
 import { listOutbox, notificationLabel } from "@/services/outbox";
+import { purchaseForReview } from "@/services/purchasing";
 import { getSpr, listSprJobs, openLinkUntil, parseEvidence } from "@/services/spr";
-import { appealSprAction, resendLinkAction, submitSprAction, updateSprDraftAction } from "../actions";
+import { reviewPurchaseAction, appealSprAction, resendLinkAction, submitSprAction, updateSprDraftAction } from "../actions";
 
 const JOB_LABELS: Record<string, string> = {
   spr_reminder: "Reminder",
@@ -33,22 +35,25 @@ const JOB_STATUS: Record<string, { label: string; badge: string }> = {
 export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
   const { sprNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requireArea("spr");
+  const member = await requireArea("spr");
   const deps = await getDeps();
 
   let spr;
   try {
     spr = await getSpr(deps, sprNo);
+    if (!canReadSpr(member, spr)) notFound();
   } catch (error) {
     if (error instanceof UserError) notFound();
     throw error;
   }
   const jobs = await listSprJobs(deps, sprNo);
   const linkOpenUntil = spr.status === "Submitted" ? await openLinkUntil(deps, sprNo) : null;
-  const messages = await listOutbox(deps, { entityType: "spr", entityId: sprNo });
+  const messages = await listOutbox(deps, { entityType: "spr", entityId: sprNo, recipient: member });
   const timeline = await listEntityTimeline(deps, "spr", sprNo);
   const now = deps.clock.now();
-  const isProductManager = persona.role === "product_manager";
+  const vendorOrder = spr.status === "Approved" && member.role === "purchase"
+    ? await purchaseForReview(deps, sprNo) : null;
+  const isProductManager = member.role === "product_manager";
 
   return (
     <>
@@ -64,7 +69,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
         <div>
           <div className="card card-tight">
             <div className="card-title">Request</div>
-            <SprFacts spr={spr} />
+            <SprFacts timeZone={deps.config.timeZone} spr={spr} />
             {spr.status === "Draft" && isProductManager ? (
               // A draft can still change; once submitted, the approver decides on exactly what was sent.
               <details style={{ padding: "0 16px" }} data-testid="edit-draft">
@@ -109,12 +114,12 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
             {spr.status === "Submitted" && spr.submittedAt ? (
               <div className="stack">
                 <p>
-                  Waiting for <strong data-testid="spr-assignee">{spr.assignedTo}</strong> since {formatDateTime(spr.submittedAt)} (
+                  Waiting for <strong data-testid="spr-assignee">{spr.assignedTo}</strong> since {formatDateTime(spr.submittedAt, deps.config.timeZone)} (
                   {Math.floor(hoursBetween(spr.submittedAt, now))} hours).
                 </p>
                 {spr.routingNote ? <div className="notice notice-info">{spr.routingNote}</div> : null}
                 {linkOpenUntil ? (
-                  <p className="muted small">The newest approval link works until {formatDateTime(linkOpenUntil)}.</p>
+                  <p className="muted small">The newest approval link works until {formatDateTime(linkOpenUntil, deps.config.timeZone)}.</p>
                 ) : (
                   <div className="notice notice-error" role="alert" data-testid="links-expired">
                     Every approval link has expired with no decision.
@@ -131,7 +136,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
             {spr.decidedAt ? (
               <div className="stack">
                 <p>
-                  <strong>{spr.status}</strong> by {spr.decidedBy} on {formatDateTime(spr.decidedAt)}
+                  <strong>{spr.status}</strong> by {spr.decidedBy} on {formatDateTime(spr.decidedAt, deps.config.timeZone)}
                   {spr.submittedAt ? `, ${Math.round(hoursBetween(spr.submittedAt, spr.decidedAt))} hours after submission` : ""}.
                 </p>
                 <p>Remarks: {spr.decisionRemarks ?? "(none)"}</p>
@@ -159,6 +164,43 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
             ) : null}
           </div>
 
+          {vendorOrder && (
+            <section className="card">
+              <h2>Vendor PO {vendorOrder.poNumber}</h2>
+              <p>{spr.vendorName} · {spr.partNo} · {spr.currency} {spr.unitPrice} each</p>
+              <p>Revision {vendorOrder.revision} · {vendorOrder.status}. Release updates receipts and Finance. Nothing is sent to the vendor.</p>
+              {vendorOrder.status === "released" && (
+                <p data-testid="purchase-receipts">{vendorOrder.received} of {vendorOrder.quantity} units received · {vendorOrder.remaining} remaining</p>
+              )}
+              {vendorOrder.status !== "cancelled" && <form action={reviewPurchaseAction} className="stack">
+                <input type="hidden" name="sprNo" value={sprNo} />
+                <input type="hidden" name="revision" value={vendorOrder.revision} />
+                <label>Units (up to {spr.quantity} approved)
+                  <input type="number" name="quantity" min={Math.max(1, vendorOrder.received)} max={spr.quantity} defaultValue={vendorOrder.quantity} required />
+                </label>
+                <label>Shipping documents due
+                  <input type="date" name="documentsDue" defaultValue={vendorOrder.documentsDue ?? ""} required />
+                </label>
+                <label>Vendor payment due
+                  <input type="date" name="paymentDue" defaultValue={vendorOrder.paymentDueDate ?? ""} required />
+                </label>
+                {vendorOrder.received > 0 && vendorOrder.remaining > 0 && (
+                  <p className="muted">Cancelling the balance keeps the received units payable and both saved deadlines unchanged. Give a reason below.</p>
+                )}
+                <label>Reason for a change or cancellation<input type="text" name="reason" maxLength={500} /></label>
+                <div className="row">
+                  <button className="btn" name="action" value="release">{vendorOrder.status === "draft" ? "Release to receiving" : "Save amendment"}</button>
+                  {vendorOrder.received === 0 ? (
+                    <button className="btn btn-danger" name="action" value="cancel" formNoValidate>Cancel purchase</button>
+                  ) : vendorOrder.remaining > 0 && (
+                    <button className="btn btn-danger" name="action" value="cancel_remaining" formNoValidate>
+                      Cancel remaining {vendorOrder.remaining} {vendorOrder.remaining === 1 ? "unit" : "units"}
+                    </button>
+                  )}
+                </div>
+              </form>}
+            </section>
+          )}
           {jobs.length > 0 ? (
             <div className="card card-tight">
               <div className="card-title">Reminder schedule</div>
@@ -173,7 +215,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
                 <tbody>
                   {jobs.map((job) => (
                     <tr key={job.id}>
-                      <td className="nowrap">{formatDateTime(job.dueAt)}</td>
+                      <td className="nowrap">{formatDateTime(job.dueAt, deps.config.timeZone)}</td>
                       <td>{JOB_LABELS[job.type] ?? job.type}</td>
                       <td>
                         <span className={`badge ${JOB_STATUS[job.status]?.badge ?? "badge-neutral"}`}>{JOB_STATUS[job.status]?.label ?? job.status}</span>
@@ -189,7 +231,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
         <div>
           <div className="card">
             <h2>Evidence shown to the approver</h2>
-            <SprEvidencePanel spr={spr} evidence={parseEvidence(spr)} />
+            <SprEvidencePanel timeZone={deps.config.timeZone} spr={spr} evidence={parseEvidence(spr)} />
           </div>
 
           <div className="card">
@@ -198,12 +240,12 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
             {messages.map((message) => (
               <details key={message.id} style={{ marginBottom: 8 }}>
                 <summary>
-                  <span className="badge badge-info">{notificationLabel(message.type)}</span> to {message.toName}, {formatDateTime(message.createdAt)}
+                  <span className="badge badge-info">{notificationLabel(message.type)}</span> to {message.toName}, {formatDateTime(message.createdAt, deps.config.timeZone)}
                 </summary>
                 <div className="card" style={{ marginTop: 8 }}>
                   <strong>{message.subject}</strong>
                   {/* Least privilege: an approval request carries the approver's signed link, so only the recipient reads the text. */}
-                  {message.toName === persona.name || message.toAddress === persona.email ? (
+                  {message.toName === member.name || message.toAddress === member.email ? (
                     <MessageBody text={message.body} />
                   ) : (
                     <p className="muted">Only {message.toName} can read this message.</p>
@@ -215,7 +257,7 @@ export default async function SprPage(props: PageProps<"/spr/[sprNo]">) {
 
           <div className="card">
             <h2>History</h2>
-            <Timeline entries={timeline} />
+            <Timeline timeZone={deps.config.timeZone} entries={timeline} />
           </div>
         </div>
       </div>

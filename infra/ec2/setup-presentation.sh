@@ -2,7 +2,7 @@
 # Installs the originals workspace alongside an already deployed OrderFlow stack.
 set -euo pipefail
 
-ARCHIVE=$1
+ARCHIVE=$(readlink -e "$1")
 RELEASE_ID=$2
 [[ "$RELEASE_ID" =~ ^[a-f0-9]{64}$ ]]
 printf '%s  %s\n' "$RELEASE_ID" "$ARCHIVE" | sha256sum --check --status
@@ -14,7 +14,15 @@ RDS_CA=/etc/orderflow/rds-global-bundle.pem
 PORT=3222
 export PATH="/opt/node/bin:/usr/bin:/bin"
 
+exec 9>/var/lock/orderflow-release
+flock -n 9
 install -d -m 755 "$BASE" "$BASE/releases"
+# Read the management tool from the verified archive, outside the app user's build.
+prune() {
+  tar -xOzf "$ARCHIVE" infra/ec2/prune.py | python3 -I - presentation "$@"
+}
+prune --pending "$RELEASE_ID"
+previous=$(readlink -e "$BASE/current" || true)
 if [ ! -f "$RELEASE/.ready" ]; then
   install -d -m 755 "$RELEASE"
   tar -xzf "$ARCHIVE" --no-same-owner -C "$RELEASE"
@@ -27,6 +35,16 @@ if [ ! -f "$RELEASE/.ready" ]; then
   touch "$RELEASE/.ready"
 fi
 
+restore_presentation() {
+  if [[ -n "$previous" && "$previous" != "$RELEASE" ]]; then
+    ln -sfn "$previous" "$BASE/current"
+    systemctl restart orderflow-presentation.service
+  elif [[ -z "$previous" ]]; then
+    systemctl stop orderflow-presentation.service || true
+    rm -f "$BASE/current"
+  fi
+}
+trap restore_presentation EXIT
 ln -sfn "$RELEASE" "$BASE/current"
 cat > /etc/systemd/system/orderflow-presentation.service <<UNIT
 [Unit]
@@ -53,7 +71,12 @@ systemctl restart orderflow-presentation.service
 
 for attempt in $(seq 1 24); do
   if curl --fail --silent --max-time 5 --output /dev/null "http://127.0.0.1:$PORT/sign-in"; then
+    if [[ -n "$previous" && "$previous" != "$RELEASE" ]]; then
+      ln -sfn "$previous" "$BASE/previous"
+    fi
+    trap - EXIT
     echo "Presentation workspace is ready on loopback port $PORT."
+    prune
     exit 0
   fi
   sleep 5

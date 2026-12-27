@@ -22,7 +22,7 @@ export const FLAG_CATALOGUE = {
   // Story 4: proof of payment matched to the PI
   PAYMENT_SHORT: { severity: "blocking", canOverride: true, title: "Paid less than the PI" },
   PAYMENT_OVER: { severity: "blocking", canOverride: true, title: "Paid more than the PI" },
-  PAYMENT_REFERENCE_NOT_FOUND: { severity: "blocking", canOverride: true, title: "Reference matches no PI" },
+  PAYMENT_REFERENCE_NOT_FOUND: { severity: "blocking", canOverride: true, title: "Check the payment reference" },
   PAYMENT_CURRENCY_MISMATCH: { severity: "blocking", canOverride: true, title: "Currency differs from the PI" },
   PAYMENT_DUPLICATE: { severity: "blocking", canOverride: true, title: "Same proof received before" },
   // Story 5: goods receipts and shipment documents

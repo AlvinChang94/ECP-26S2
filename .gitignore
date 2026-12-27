@@ -59,3 +59,6 @@ next-env.d.ts
 /data/Sample data/
 /data/spectra/
 /data/spectra-originals/
+
+# Python deployment utilities
+__pycache__/

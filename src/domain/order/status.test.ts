@@ -73,6 +73,8 @@ describe("deriveOrderStatus: status, owner and next action", () => {
     ["a cancellation waiting on an exported order", order({ pendingChange: "cancellation" }), [], "blocked", "Sam Tan", "Review the customer's cancellation"],
     ["a shipment with open findings", order({ shipments: [blockedShipment] }), [shortReceipt, awbDue], "blocked", "Peter Goh", "Resolve 2 findings on shipment SHP-0004 (PO-8341)"],
     ["payment not arrived", order({ payment: "awaiting", daysWaitingForPayment: 3 }), [], "awaiting_payment", "Farah Lim", "Wait for the customer's payment for PI-1042"],
+    ["revised credit invoice after delivery", order({ paymentTerms: "credit", payment: "review_required",
+      fulfilment: { state: "complete", totalOrdered: 100, totalDelivered: 100 } }), [], "awaiting_payment", "Farah Lim", "Reconcile the earlier payment with PI-1042"],
     ["payment late", order({ payment: "awaiting", daysWaitingForPayment: 9, paymentLate: true }), [], "awaiting_payment", "Farah Lim", "Review and send the payment reminder for PI-1042"],
     ["proof received, not confirmed", order({ payment: "proof_received", daysWaitingForPayment: 2 }), [], "awaiting_payment", "Farah Lim", "Check the bank and confirm the payment for PI-1042"],
     ["an SPR waiting for Janet", order({ sprs: [{ sprNo: "SPR-0004", status: "Submitted", assignedTo: "Janet", partNo: "EF-9", quantity: 15 }] }), [], "waiting_stock", "Janet", "Approve or reject SPR-0004 (15 x EF-9)"],

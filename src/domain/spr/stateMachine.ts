@@ -65,7 +65,7 @@ export type ReminderStep = {
 };
 
 /**
- * remind at 24 and 48 hours, hand over to stand-in at 72 hours:
+ * Default schedule. Remind at 24 and 48 hours, hand over to stand-in at 72 hours.
  * one reminder to the stand-in at 96 hours, and when that reminder's 48-hour link runs out (at 144h), a check that tells
  * the product manager if every link has expired with no decision; no one above the stand-in to escalate to.
  */
@@ -85,8 +85,8 @@ export function planReminders(submittedAt: Date, schedule: ReminderStep[] = REMI
 }
 
 /** planned leave that covers `at` for this person, or null*/
-export function leaveCovering(staffId: string, plannedLeave: LeavePeriod[], at: Date): LeavePeriod | null {
-  const day = businessDate(at);
+export function leaveCovering(staffId: string, plannedLeave: LeavePeriod[], at: Date, timeZone?: string): LeavePeriod | null {
+  const day = businessDate(at, timeZone);
   return plannedLeave.find((leave) => leave.staffId === staffId && leave.from <= day && day <= leave.to) ?? null;
 }
 
@@ -102,7 +102,7 @@ export type Assignment = {
  * who must decide an SPR submitted/reminded at `at`: the approver, unless she is on planned leave or marked herself
  * as away in the app -> stand-in gets it straight away.
  */
-export function chooseAssignee(directory: StaffDirectory, at: Date, options: { approverAway?: boolean } = {}): Assignment {
+export function chooseAssignee(directory: StaffDirectory, at: Date, options: { approverAway?: boolean; timeZone?: string } = {}): Assignment {
   const approver = directory.staff.find((member) => member.id === directory.approverId);
   const standIn = directory.staff.find((member) => member.id === directory.standInId);
   if (!approver || !standIn) throw new Error("The staff file must name an approver and a stand-in who are both in the staff list.");
@@ -113,7 +113,7 @@ export function chooseAssignee(directory: StaffDirectory, at: Date, options: { a
       note: `${approver.name} marked herself as away, so this SPR comes to ${standIn.name} as the stand-in.`,
     };
   }
-  const leave = leaveCovering(approver.id, directory.plannedLeave, at);
+  const leave = leaveCovering(approver.id, directory.plannedLeave, at, options.timeZone);
   if (leave) {
     return {
       assignee: standIn,

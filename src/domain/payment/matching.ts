@@ -168,7 +168,17 @@ export function matchProof(proof: ProofData, invoices: OpenInvoice[], priorProof
   const referenceFlags: Flag[] = [];
   let invoice: OpenInvoice | null = null;
   if (named.length === 1) {
-    invoice = named[0];
+    if (linkedInvoice && named[0].orderNo !== linkedInvoice.orderNo) {
+      // Correcting the reference must never substitute another invoice's amount for the one Finance selected.
+      referenceFlags.push(makeFlag({
+        code: "PAYMENT_REFERENCE_NOT_FOUND",
+        field: "reference",
+        reason: `The reference "${proof.reference}" identifies ${named[0].piNumber}, but Finance linked this proof to ${linkedInvoice.piNumber}. Check the reference and the selected invoice.`,
+        values: [proof.reference, named[0].orderNo, linkedInvoice.orderNo],
+      }));
+    } else {
+      invoice = named[0];
+    }
   } else if (proof.reference) {
     referenceFlags.push(
       makeFlag({

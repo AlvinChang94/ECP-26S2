@@ -1,0 +1,142 @@
+# Keep the OrderFlow database in the same power state as its EC2 server.
+# The deployer resolves resource IDs and the reminder queue from the application stacks.
+# The separate stack can be upgraded while the application is stopped.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Synchronize EC2 and RDS, correcting automatic restarts and queuing reminders only when online.
+
+Parameters:
+  TickQueueName:
+    Type: String
+    AllowedPattern: "[a-zA-Z0-9_-]{1,80}"
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+  DatabaseInstanceId:
+    Type: String
+    AllowedPattern: "[a-zA-Z][a-zA-Z0-9-]{0,62}"
+
+Resources:
+  SyncLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+
+  SyncRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: FollowAppPower
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt SyncLogs.Arn
+              # DescribeInstances requires a wildcard. The function cannot change EC2.
+              - Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+              - Effect: Allow
+                Action: [rds:DescribeDBInstances, rds:StartDBInstance, rds:StopDBInstance]
+                Resource: !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${DatabaseInstanceId}"
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:${TickQueueName}"
+
+  SyncFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Recheck the real EC2 and RDS states before starting or stopping OrderFlow MySQL.
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 30
+      MemorySize: 128
+      Role: !GetAtt SyncRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref SyncLogs
+      Environment:
+        Variables:
+          APP_INSTANCE: !Ref InstanceId
+          DATABASE: !Ref DatabaseInstanceId
+          TICK_URL: !Sub "https://sqs.${AWS::Region}.${AWS::URLSuffix}/${AWS::AccountId}/${TickQueueName}"
+      Code:
+        ZipFile: |
+          import os
+          import boto3
+
+          ec2 = boto3.client("ec2")
+          rds = boto3.client("rds")
+          instance = os.environ["APP_INSTANCE"]
+          database = os.environ["DATABASE"]
+          # CloudFormation can install code and environment in separate operations.
+          tick_url = os.environ.get("TICK_URL")
+
+          def handler(event, context):
+              # Events can arrive late or twice. Never take IDs or desired state from the payload.
+              db = rds.describe_db_instances(DBInstanceIdentifier=database)["DBInstances"][0]
+              state = db["DBInstanceStatus"]
+              reservations = ec2.describe_instances(InstanceIds=[instance])["Reservations"]
+              app = reservations[0]["Instances"][0]["State"]["Name"]
+              action = "none"
+              try:
+                  if app in ("pending", "running") and state == "stopped":
+                      action = "start"
+                      rds.start_db_instance(DBInstanceIdentifier=database)
+                  elif app == "stopped" and state == "available":
+                      # Allow the application to finish shutdown before stopping MySQL.
+                      action = "stop"
+                      rds.stop_db_instance(DBInstanceIdentifier=database)
+              except rds.exceptions.InvalidDBInstanceStateFault:
+                  # Another invocation or RDS maintenance won the race. Recheck on the next tick.
+                  action = "deferred"
+              # Never consult SQS on a power transition. A late state-change event
+              # must not run business jobs. The worker still decides what is due.
+              tick = "skipped"
+              if (tick_url and event.get("source") == "aws.events"
+                      and event.get("detail-type") == "Scheduled Event"
+                      and app == "running" and state == "available"):
+                  boto3.client("sqs").send_message(QueueUrl=tick_url, MessageBody='{"kind":"due"}')
+                  tick = "sent"
+              result = {"ec2": app, "rds": state, "action": action, "tick": tick}
+              print(event.get("source", "manual"), result)
+              return result
+
+  SyncRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Recheck on EC2 and RDS events, plus every five minutes if an event is missed.
+      State: ENABLED
+      ScheduleExpression: rate(5 minutes)
+      EventPattern:
+        source: [aws.ec2, aws.rds]
+        detail-type: [EC2 Instance State-change Notification, RDS DB Instance Event]
+        resources:
+          - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}"
+          - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${DatabaseInstanceId}"
+      Targets:
+        - Id: SyncDatabase
+          Arn: !GetAtt SyncFunction.Arn
+
+  AllowSyncRule:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SyncFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt SyncRule.Arn
+
+Outputs:
+  FunctionName:
+    Value: !Ref SyncFunction
+  RuleName:
+    Value: !Ref SyncRule
+  LogGroup:
+    Value: !Ref SyncLogs

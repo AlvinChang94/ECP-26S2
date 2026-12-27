@@ -1,10 +1,12 @@
 // What: the new-SPR form (story 3): type a part number, vendor and price are filled from Navision, then type quantity and reason.
 // Who calls it: "New SPR", a suggested SPR, or "Raise an SPR" on a PO finding (which pass ?partNo=&quantity=&orderNo=).
 // To extend: only vendor and price are filled in. Anything else on the form must be typed by the product manager.
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam } from "@/app/_lib/highlights";
 import { requireArea } from "@/app/_lib/session";
+import { NavisionReference } from "@/components/NavisionReference";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { displayMoney, formatMoney, marginPercent, parseQuantity, toMoney } from "@/domain/money";
@@ -14,11 +16,12 @@ import { createSprAction } from "../actions";
 
 export default async function NewSprPage(props: PageProps<"/spr/new">) {
   const searchParams = await props.searchParams;
-  const persona = await requireArea("spr");
+  const member = await requireArea("spr");
   const partNo = (oneParam(searchParams.partNo) ?? "").trim();
   const quantityText = oneParam(searchParams.quantity) ?? "";
   const orderNo = oneParam(searchParams.orderNo) ?? "";
   const deps = await getDeps();
+  if (member.role !== "product_manager") notFound();
   const part = partNo ? await lookupPart(deps, partNo) : null;
   const quantity = parseQuantity(quantityText);
   const directory = await deps.navision.getStaffDirectory();
@@ -26,15 +29,13 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
 
   return (
     <>
-      <PageHeader title="New SPR">
+      <PageHeader title="New SPR" subtitle="Prices, vendors and stock come from the Navision reference snapshot. Stock may have changed since the snapshot was taken.">
         <Link className="btn btn-secondary" href="/spr">
           Back to SPRs
         </Link>
       </PageHeader>
+      <NavisionReference deps={deps} />
       <Notices messages={readMessages(searchParams)} />
-      {persona.role !== "product_manager" ? (
-        <div className="notice notice-info">Only a product manager can raise an SPR. You are signed in as {persona.name}; switch persona to continue.</div>
-      ) : null}
 
       <div className="grid-2">
         <div className="card">
@@ -45,17 +46,17 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
             {quantityText ? <input type="hidden" name="quantity" value={quantityText} /> : null}
             {orderNo ? <input type="hidden" name="orderNo" value={orderNo} /> : null}
             <button className="btn btn-secondary" type="submit">
-              Look up in Navision
+              Look up part
             </button>
             {part ? (
               <span className="badge badge-ok" data-testid="part-found">
-                In Navision
+                Found in snapshot
               </span>
             ) : null}
           </form>
           {partNo && !part ? (
             <div className="notice notice-error" style={{ marginTop: 12 }} data-testid="part-not-found">
-              Part {partNo} is not in Navision. Vendor and price are not filled in, and nothing is guessed. Check the part number.
+              Part {partNo} is missing from the reference snapshot. Vendor and price are not filled in, and nothing is guessed. Check the part number.
             </div>
           ) : null}
 
@@ -90,7 +91,7 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
               </div>
               {deps.config.showMargin ? (
                 <div className="field">
-                  <label>Sell price and margin (optional, SHOW_MARGIN is on)</label>
+                  <label>Sell price and margin</label>
                   <div className="readonly-value">
                     {part.item.price === null ? "sell price not in Navision" : `${part.item.currency} ${displayMoney(part.item.price)}`} · margin{" "}
                     {marginPercent(part.item.price, part.item.purchasePrice) ?? "unknown"}%
@@ -117,10 +118,10 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
                 </p>
               ) : null}
               <div className="row">
-                <button className="btn" type="submit" name="intent" value="submit" disabled={persona.role !== "product_manager"}>
+                <button className="btn" type="submit" name="intent" value="submit" disabled={member.role !== "product_manager"}>
                   Submit to {approver?.name ?? "the approver"}
                 </button>
-                <button className="btn btn-secondary" type="submit" name="intent" value="draft" disabled={persona.role !== "product_manager"}>
+                <button className="btn btn-secondary" type="submit" name="intent" value="draft" disabled={member.role !== "product_manager"}>
                   Save as draft
                 </button>
               </div>
@@ -140,10 +141,10 @@ export default async function NewSprPage(props: PageProps<"/spr/new">) {
               <div>If she is on planned leave, her stand-in gets it straight away.</div>
             </li>
             <li>
-              <div>Reminders go out 24 and 48 hours after submission.</div>
+              <div>{deps.config.sprReminderHours.length ? "Reminder hours after submission — " + deps.config.sprReminderHours.join(", ") : "Scheduled reminders are off."}</div>
             </li>
             <li>
-              <div>After 72 hours without a decision the SPR goes to her stand-in.</div>
+              <div>After {deps.config.sprEscalationHours} hours without a decision the SPR goes to the stand-in.</div>
             </li>
             <li>
               <div>A decision stops all further reminders.</div>

@@ -112,7 +112,7 @@ export type ReplayReport = {
   settings: ReplaySettings;
   ordersTotal: number;
   receiptsTotal: number;
-  /** 1. Order-processing time: hours from the PO arriving to the order existing in (mock) Navision. */
+  /** 1. Time from PO arrival to sample ERP creation or to approved export. Only the sample has a Navision timestamp. */
   processing: { baseline: DurationSummary; solution: DurationSummary; exported: number; notExported: { id: string; reason: string }[] };
   /** 2. Error rate: documents that do not match Navision or the invoice, and how many of those the solution flagged. */
   errors: {
@@ -137,7 +137,6 @@ export type ReplayReport = {
 type OrderRecord = {
   spec: ReplayOrder;
   orderNo: string | null;
-  exportedAt: Date | null;
   sprNo: string | null;
   /** Random numbers drawn up front per order, so the result does not depend on the order events happen to run in. */
   rolls: { prompts: number[]; unseen: number };
@@ -210,7 +209,6 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
     const records: OrderRecord[] = orders.map((spec) => ({
       spec,
       orderNo: null,
-      exportedAt: null,
       sprNo: null,
       rolls: { prompts: REMINDER_HOURS.map(() => rng.next()), unseen: rng.next() },
       unseenDelay: false,
@@ -271,7 +269,6 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
       }
       const preview = await buildExportPreview(deps, orderNo);
       await approveAndExport(deps, SAM, { orderNo, previewHash: preview.previewHash });
-      record.exportedAt = clock.now();
 
       // Story 3: a shortage leads to an SPR, decided through the approval link from the Outbox.
       if (spec.spr && spec.baseline.sprSubmittedAt && spec.baseline.sprDecidedAt) {
@@ -388,15 +385,14 @@ export async function runReplay(options: ReplayOptions): Promise<ReplayReport> {
 }
 
 async function measure(deps: Deps, records: OrderRecord[], report: ReplayReport): Promise<void> {
-  // 1. Order-processing time
+  // Use the committed export time. This replay has no ERP acknowledgement.
   report.processing.baseline = summarizeHours(durationsInHours(records.map(({ spec }) => ({ from: new Date(spec.arrivedAt), to: new Date(spec.baseline.navisionCreatedAt) }))));
-  const exportedOrders = [];
-  for (const record of records) {
-    const order = record.orderNo ? await deps.db.order.findUnique({ where: { orderNo: record.orderNo } }) : null;
-    if (order?.exportedAt) exportedOrders.push({ from: new Date(record.spec.arrivedAt), to: order.exportedAt });
-  }
-  report.processing.solution = summarizeHours(durationsInHours(exportedOrders));
-  report.processing.exported = exportedOrders.length;
+  const orders = await deps.db.order.findMany({ select: { orderNo: true, exportedAt: true } });
+  const exportedAt = new Map(orders.map(order => [order.orderNo, order.exportedAt]));
+  report.processing.solution = summarizeHours(durationsInHours(records.map(({ spec, orderNo }) => ({
+    from: new Date(spec.arrivedAt), to: orderNo ? exportedAt.get(orderNo) ?? null : null,
+  }))));
+  report.processing.exported = report.processing.solution.count;
 
   // 3. Approval turnaround
   report.approval.baseline = summarizeHours(
@@ -410,16 +406,23 @@ async function measure(deps: Deps, records: OrderRecord[], report: ReplayReport)
   report.approval.handedToStandIn = await deps.db.outboxMessage.count({ where: { type: "spr_escalation" } });
   report.approval.decidedByStandIn = sprs.filter((spr) => spr.decidedBy !== null && spr.decidedBy === standIn).length;
 
-  // 4. Overdue orders
+  // 4. Read the last delivery and first alert once for this isolated replay.
+  const deliveries = await deps.db.delivery.groupBy({ by: ["orderNo"], _max: { recordedAt: true } });
+  const lastDelivery = new Map(deliveries.map(row => [row.orderNo, row._max.recordedAt]));
+  const alerts = await deps.db.outboxMessage.findMany({
+    where: { type: "ship_date_alert" }, orderBy: { id: "desc" }, select: { orderNo: true, createdAt: true },
+  });
+  // Entries with smaller IDs come last and replace any later alerts for the order.
+  const firstAlert = new Map(alerts.map(row => [row.orderNo, row.createdAt]));
   for (const record of records) {
     const { spec } = record;
     if (spec.baseline.actualShipDate > spec.baseline.promisedShipDate) report.overdue.baselineLate++;
     if (!record.orderNo) continue;
     const promisedEnds = endOfBusinessDay(spec.baseline.promisedShipDate);
-    const lastDelivery = await deps.db.delivery.findFirst({ where: { orderNo: record.orderNo }, orderBy: { recordedAt: "desc" } });
-    const late = !lastDelivery || lastDelivery.recordedAt.getTime() >= promisedEnds.getTime();
-    const alert = await deps.db.outboxMessage.findFirst({ where: { type: "ship_date_alert", orderNo: record.orderNo }, orderBy: { id: "asc" } });
-    const alertedBefore = alert !== null && alert.createdAt.getTime() < promisedEnds.getTime();
+    const deliveredAt = lastDelivery.get(record.orderNo);
+    const late = !deliveredAt || deliveredAt >= promisedEnds;
+    const alertedAt = firstAlert.get(record.orderNo);
+    const alertedBefore = !!alertedAt && alertedAt < promisedEnds;
     if (late) {
       report.overdue.solutionLate++;
       if (alertedBefore) report.overdue.alertedBefore++;
@@ -442,9 +445,13 @@ function table(rows: string[][]): string {
     .join("\n");
 }
 
-function durationRows(name: string, baseline: DurationSummary, solution: DurationSummary): string[][] {
+function durationRow(milestone: string, summary: DurationSummary): string[] {
+  return [milestone, String(summary.count), formatHours(summary.mean), formatHours(summary.median), formatHours(summary.max)];
+}
+
+function approvalRows({ baseline, solution }: ReplayReport["approval"]): string[][] {
   return [
-    [name, "Baseline (sample)", "With OrderFlow (simulated)", "Change"],
+    ["", "Baseline (sample)", "With OrderFlow (simulated)", "Change"],
     ["Measured", String(baseline.count), String(solution.count), ""],
     ["Mean", formatHours(baseline.mean), formatHours(solution.mean), formatChange(changePercent(baseline.mean, solution.mean))],
     ["Median", formatHours(baseline.median), formatHours(solution.median), formatChange(changePercent(baseline.median, solution.median))],
@@ -467,8 +474,13 @@ export function formatReplayReport(report: ReplayReport): string {
     "  - Staff actions in the replay are SIMULATED with the delays listed at the end. They are assumptions, not observations.",
     "  - The figures show how each measure is computed and that the system raises what it should. They do not predict Spectra's results.",
     "",
-    "1. ORDER-PROCESSING TIME (hours from the PO arriving to the order existing in Navision)",
-    table(durationRows("", processing.baseline, processing.solution)),
+    "1. ORDER-PROCESSING TIME (hours from PO arrival)",
+    table([
+      ["Milestone", "Orders", "Mean", "Median", "Longest"],
+      durationRow("Navision order creation (synthetic baseline)", processing.baseline),
+      durationRow("Approved OrderFlow export (simulated)", processing.solution),
+    ]),
+    "   The OrderFlow timer stops at export. Time to Navision creation remains unknown until the ERP confirms it.",
     `   Orders exported after a person approved the preview: ${processing.exported} of ${report.ordersTotal}.` +
       (processing.notExported.length > 0 ? ` Left as drafts: ${processing.notExported.map((entry) => `${entry.id} (${entry.reason})`).join(", ")}.` : ""),
     "",
@@ -488,7 +500,7 @@ export function formatReplayReport(report: ReplayReport): string {
     "   A flag is a detection, not a prevention: a person still had to fix or accept each one before the export.",
     "",
     "3. APPROVAL TURNAROUND (hours from an SPR being submitted to its decision)",
-    table(durationRows("", approval.baseline, approval.solution)),
+    table(approvalRows(approval)),
     `   Reminders sent: ${approval.remindersSent}. Handed to the stand-in after 72 hours: ${approval.handedToStandIn}. Decided by the stand-in: ${approval.decidedByStandIn}.`,
     "",
     "4. OVERDUE ORDERS (not fully shipped when the promised ship date ended)",

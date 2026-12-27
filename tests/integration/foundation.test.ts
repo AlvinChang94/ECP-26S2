@@ -4,9 +4,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeClock, OffsetClock } from "@/adapters/clock";
 import { listAuditLog, listEntityTimeline, recordAudit } from "@/services/audit";
-import { advanceDemoClock, pinDemoClock } from "@/services/clockControl";
+import { pinDemoClock } from "@/services/clockControl";
 import { nextReference, setLastUsedNumber } from "@/services/counters";
-import { DEMO_FOCUS_SETTING, readClockOffsetMs, readDemoFocusStory } from "@/services/deps";
+import { readClockOffsetMs } from "@/services/deps";
 import { runDueJobs } from "@/services/jobs";
 import { listOutbox } from "@/services/outbox";
 import { createWorkspace, SAM, type TestWorkspace } from "../helpers/workspace";
@@ -67,7 +67,10 @@ describe("audit log", () => {
       reason: "Same part",
       summary: "Sam Tan changed Line 1: Part no.",
     });
-    const [event] = await listAuditLog(workspace.deps);
+    const [entry] = await listAuditLog(workspace.deps);
+    expect(entry).toMatchObject({ actorName: "Sam Tan", actorRole: "sales", entityId: "doc-1" });
+    for (const field of ["summary", "oldValue", "newValue", "reason"]) expect(entry).not.toHaveProperty(field);
+    const event = await workspace.deps.db.auditEvent.findUniqueOrThrow({ where: { id: entry.id } });
     expect(event).toMatchObject({ actorName: "Sam Tan", actorRole: "sales", field: "lines[0].partNo", oldValue: "AB-1234X", newValue: "AB1234X", reason: "Same part" });
     expect(event.at.toISOString()).toBe(workspace.clock.now().toISOString());
     expect(await listEntityTimeline(workspace.deps, "document", "doc-1")).toHaveLength(1);
@@ -110,21 +113,9 @@ describe("clock", () => {
     expect(Math.abs(difference - hour)).toBeLessThan(1000);
   });
 
-  it("pins the demo clock and moves it forward, with an audit event", async () => {
+  it("pins the offline fixture clock to the scenario start", async () => {
     await pinDemoClock(workspace.deps, new Date("2026-11-16T01:00:00.000Z"), new Date("2026-11-16T00:00:00.000Z"));
     expect(await readClockOffsetMs(workspace.deps.db)).toBe(60 * 60 * 1000);
-    await advanceDemoClock(workspace.deps, SAM, 24);
-    expect(await readClockOffsetMs(workspace.deps.db)).toBe(25 * 60 * 60 * 1000);
-    const [event] = await listAuditLog(workspace.deps);
-    expect(event.action).toBe("clock_changed");
-  });
-});
-
-describe("demo focus", () => {
-  it("remembers the user story the demo was reset for, and nothing after a full reset", async () => {
-    expect(await readDemoFocusStory(workspace.deps.db)).toBeNull();
-    await workspace.deps.db.appSetting.create({ data: { key: DEMO_FOCUS_SETTING, value: "3" } });
-    expect(await readDemoFocusStory(workspace.deps.db)).toBe(3);
   });
 });
 

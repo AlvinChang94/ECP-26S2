@@ -27,35 +27,42 @@ export class OutboxNotifier implements Notifier {
   ) {}
 
   async send(message: OutgoingMessage): Promise<SendResult> {
-    if (message.dedupeKey) {
-      const existing = await this.db.outboxMessage.findUnique({ where: { dedupeKey: message.dedupeKey } });
-      if (existing) return { id: existing.id, duplicate: true };
-    }
-    const now = this.clock.now();
-    const status = message.status ?? "sent";
-    const row = await this.db.outboxMessage.create({
-      data: {
-        createdAt: now,
-        channel: message.channel,
-        type: message.type,
-        toName: message.toName,
-        toAddress: message.toAddress,
-        subject: message.subject,
-        body: message.body,
-        status,
-        sentAt: status === "sent" ? now : null,
-        entityType: message.entityType ?? null,
-        entityId: message.entityId ?? null,
-        orderNo: message.orderNo ?? null,
-        dedupeKey: message.dedupeKey ?? null,
-      },
-    });
-    // A draft waits for a person; everything else goes out now.
-    if (status === "sent") await this.deliver(row.id);
-    return { id: row.id, duplicate: false };
+    const result = await enqueue(this.db, this.clock, message);
+    if (!result.duplicate && message.status !== "draft") await this.deliver(result.id);
+    return result;
   }
 
   /** Locally "sent" means "written to the Outbox": nothing leaves this machine. SesNotifier overrides this to email the row. */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the id is used by subclasses such as SesNotifier
-  async deliver(messageId: number): Promise<void> {}
+  async deliver(_messageId: number): Promise<void> {}
+}
+
+/** Works with a transaction client. Never perform network I/O while holding the transaction open. */
+export async function enqueue(db: Pick<Db, "outboxMessage">, clock: Clock, message: OutgoingMessage): Promise<SendResult> {
+  if (message.dedupeKey) {
+    const existing = await db.outboxMessage.findUnique({ where: { dedupeKey: message.dedupeKey } });
+    if (existing) return { id: existing.id, duplicate: true };
+  }
+  const now = clock.now();
+  const status = message.status ?? "sent";
+  const row = await db.outboxMessage.create({
+    data: {
+      createdAt: now,
+      channel: message.channel,
+      type: message.type,
+      recipientStaffId: message.recipientStaffId ?? null,
+      toName: message.toName,
+      toAddress: message.toAddress,
+      subject: message.subject,
+      body: message.body,
+      status,
+      sentAt: status === "sent" ? now : null,
+      dispatchState: status === "sent" ? "pending" : "draft",
+      entityType: message.entityType ?? null,
+      entityId: message.entityId ?? null,
+      orderNo: message.orderNo ?? null,
+      dedupeKey: message.dedupeKey ?? null,
+    },
+  });
+  return { id: row.id, duplicate: false };
 }

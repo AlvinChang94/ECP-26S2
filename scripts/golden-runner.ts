@@ -52,7 +52,7 @@ export type GoldenReport = {
 
 type ReadDocument = { expectedType: string; detectedType: string; values: FieldValues };
 
-/** The alert window the golden cases were written for (the app's default, DOCUMENT_ALERT_WINDOW_HOURS). */
+/** The alert window the golden cases were written for (the initial workflow default). */
 const GOLDEN_ALERT_WINDOW_HOURS = 48;
 
 /** Runs the rules that belong to the kind of case. Returns null when those rules do not exist yet. */

@@ -10,10 +10,10 @@ import { UserError } from "@/services/errors";
 import { removeAlias } from "@/services/poEdit";
 
 export async function removeAliasAction(formData: FormData): Promise<void> {
-  const persona = await requireArea("aliases");
+  const member = await requireArea("aliases");
   await runAction("/aliases", async () => {
-    if (persona.role !== "sales") throw new UserError("Only a sales team member can remove an alias.");
-    await removeAlias(await getDeps(), actorOf(persona), formText(formData, "fromPartNo"));
+    if (member.role !== "sales") throw new UserError("Only a sales team member can remove an alias.");
+    await removeAlias(await getDeps(), actorOf(member), formText(formData, "fromPartNo"));
     return { notice: "Alias removed. It will no longer be suggested." };
   });
 }

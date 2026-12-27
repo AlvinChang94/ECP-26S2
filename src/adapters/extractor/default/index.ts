@@ -1,5 +1,5 @@
 // What: the default DocumentExtractor: pdf.js text with positions, known real-world layouts (templates), then a keyword classifier and label rules.
-// Who calls it: getDeps() when EXTRACTOR is "default" (the normal case); the LLM extractor also falls back to it.
+// Used by the upload worker, offline tools and the LLM fallback.
 // To extend: a new real layout gets a template in ./templates; our generated sample layouts are described in layouts.ts.
 import type { DocumentType } from "@/domain/documents";
 import { type PdfText, readPdfText } from "../pdfText";
@@ -13,6 +13,8 @@ import { toFields } from "./templates/helpers";
 const TEMPLATE_CONFIDENCE = 0.97;
 
 export class DefaultExtractor implements DocumentExtractor {
+  constructor(private readonly readText = readPdfText) {}
+
   readonly name = "default (pdf.js text, known layouts and label rules)";
 
   /** classify() and extract() are usually called one after the other for the same bytes, so the text is read once. */
@@ -42,7 +44,7 @@ export class DefaultExtractor implements DocumentExtractor {
   read(pdf: PdfInput): Promise<PdfText> {
     let text = this.textCache.get(pdf.bytes);
     if (!text) {
-      text = readPdfText(pdf.bytes);
+      text = this.readText(pdf.bytes);
       this.textCache.set(pdf.bytes, text);
     }
     return text;

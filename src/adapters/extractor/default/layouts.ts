@@ -82,10 +82,10 @@ export const TYPE_LAYOUTS: Record<DocumentType, TypeLayout> = {
     fields: {
       payerName: { labels: ["Remitter", "From", "Paid By", "Payer"] },
       beneficiaryName: { labels: ["Beneficiary", "To", "Paid To"] },
-      amount: { labels: ["Amount", "Amount Paid"] },
-      currency: { labels: ["Currency"], currencyInField: "amount" },
+      amount: { labels: ["Amount", "Amount Paid", "Remitted", "Transfer Total"] },
+      currency: { labels: ["Currency", "CCY"], currencyInField: "amount" },
       paymentDate: { labels: ["Value Date", "Date Paid", "Payment Date"] },
-      reference: { labels: ["Payment Reference", "Invoice Ref", "Reference"] },
+      reference: { labels: ["Payment Reference", "Invoice Ref", "Reference", "Remittance Ref", "PI Ref"] },
       bankReference: { labels: ["Transaction ID", "Bank Ref", "Bank Reference"] },
     },
   },

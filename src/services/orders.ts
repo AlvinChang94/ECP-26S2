@@ -22,26 +22,20 @@ export async function listPoVersions(deps: Pick<Deps, "db">, orderNo: string): P
   return deps.db.poVersion.findMany({ where: { orderNo }, orderBy: { revision: "asc" } });
 }
 
-/** The newest version that was exported to Navision, or null while the order is still a draft. */
+/** The newest version that was exported for Navision, or null while the order is still a draft. */
 export async function latestExportedVersion(deps: Pick<Deps, "db">, orderNo: string): Promise<PoVersionRow | null> {
   return deps.db.poVersion.findFirst({ where: { orderNo, status: "exported" }, orderBy: { revision: "desc" } });
 }
 
-/**
- * Open orders captured with the same PO number from the same customer.
- * Customer names are compared loosely (case, punctuation, legal suffix); an unreadable name matches any.
- */
-export async function findOpenOrdersByPoNumber(
-  deps: Pick<Deps, "db">,
-  poNumber: string,
-  customerName: string | null,
-  exceptOrderNo?: string,
-): Promise<OrderRow[]> {
-  const candidates = await deps.db.order.findMany({ where: { poNumber, status: "open" }, orderBy: { receivedAt: "asc" } });
-  return candidates.filter(
-    (order) =>
-      order.orderNo !== exceptOrderNo && (!customerName || !order.customerName || sameCompany(order.customerName, customerName)),
-  );
+/** An unreadable customer cannot rule out a possible duplicate or earlier order. */
+export function customerMayMatch(left: string | null, right: string | null) {
+  return !left || !right || sameCompany(left, right);
+}
+
+async function earlierOrder(deps: Pick<Deps, "db">, poNumber: string, customerName: string | null) {
+  const candidates = await deps.db.order.findMany({ where: { poNumber, status: "open" },
+    select: { orderNo: true, customerName: true }, orderBy: { receivedAt: "asc" } });
+  return candidates.find(order => customerMayMatch(order.customerName, customerName));
 }
 
 /**
@@ -58,11 +52,12 @@ export async function attachPoDocument(
   const now = deps.clock.now();
 
   // An amendment or cancellation belongs to the earlier order with the same PO number, if we have one.
-  const earlier = po.poKind !== "new" && po.poNumber ? (await findOpenOrdersByPoNumber(deps, po.poNumber, po.customerName))[0] : undefined;
+  const earlier = po.poKind !== "new" && po.poNumber ? await earlierOrder(deps, po.poNumber, po.customerName) : undefined;
 
   if (earlier) {
     const versions = await listPoVersions(deps, earlier.orderNo);
     const previous = versions[versions.length - 1];
+    if (!previous) throw new UserError(`Order ${earlier.orderNo} came from an invoice. Check its revision in Navision before amending a PO.`);
     // A draft that is replaced before anyone exported it is simply superseded.
     if (previous.status === "draft") {
       await deps.db.poVersion.update({ where: { id: previous.id }, data: { status: "superseded" } });
@@ -160,17 +155,17 @@ export async function detachPoDocument(deps: Pick<Deps, "db" | "clock">, actor: 
   });
 }
 
-/** Keeps the order's cached PO number, customer and currency in step with the current PO version (for lists and search). */
+/** Draft edits must never overwrite an issued invoice before the amendment is approved. */
 export async function refreshOrderSummary(deps: Pick<Deps, "db">, orderNo: string): Promise<void> {
   const order = await getOrder(deps, orderNo);
-  if (!order.currentPoVersionId) return;
+  if (!order.currentPoVersionId || order.piNumber || order.exportedAt) return;
   const version = await deps.db.poVersion.findUnique({ where: { id: order.currentPoVersionId } });
   if (!version || version.kind === "cancellation") return;
   const document = await deps.db.document.findUnique({ where: { id: version.documentId } });
   if (!document) return;
   const po = toCustomerPo((await loadDocumentRow(deps, document)).values);
-  await deps.db.order.update({
-    where: { orderNo },
+  await deps.db.order.updateMany({
+    where: { orderNo, currentPoVersionId: version.id, piNumber: null, exportedAt: null },
     data: { poNumber: po.poNumber, customerName: po.customerName, currency: po.currency ?? order.currency },
   });
 }

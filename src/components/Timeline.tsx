@@ -4,14 +4,14 @@
 import type { TimelineEntry } from "@/domain/audit";
 import { formatDateTime } from "@/domain/time";
 
-export function Timeline({ entries, emptyText }: { entries: TimelineEntry[]; emptyText?: string }) {
+export function Timeline({ timeZone, entries, emptyText }: { timeZone: string; entries: TimelineEntry[]; emptyText?: string }) {
   if (entries.length === 0) return <p className="muted">{emptyText ?? "Nothing recorded yet."}</p>;
   return (
     <ul className="timeline">
       {entries.map((entry) => (
         <li key={entry.id}>
           <div className="timeline-time">
-            {formatDateTime(entry.at)} · {entry.actorName}
+            {formatDateTime(entry.at, timeZone)} · {entry.actorName}
           </div>
           <div>{entry.summary}</div>
           {entry.reason ? <div className="muted small">Reason: {entry.reason}</div> : null}

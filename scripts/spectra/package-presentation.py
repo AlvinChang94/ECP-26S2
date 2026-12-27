@@ -24,6 +24,7 @@ def main() -> None:
     }
     files.update(map(Path, (
         "infra/ec2/setup-presentation.sh",
+        "infra/ec2/prune.py",
         "scripts/spectra/import-originals.ts",
         "scripts/spectra/presentation-aws-env.cjs",
         "scripts/spectra/presentation-env.cjs",

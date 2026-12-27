@@ -1,5 +1,7 @@
 # Demo script
 
+> This document includes earlier demo workflows. Use [the current AWS guide](AWS_DEPLOY.md) and [configuration audit](CONFIGURATION_AUDIT.md) for sign-in, settings, scheduling and deployment.
+
 ## Which demo
 
 - **On Spectra's own documents** (the main demo, when the team's private Spectra pack is on the computer): `npm run seed`, then follow `data/spectra/DEMO_SCRIPT.md`. That script is private because it names Spectra's customers and amounts. It has four parts: a real customer PO that passes every check and is exported, with Spectra's real proforma invoice and packing list following it; four POs marked FABRICATED that copy the real PO's layout and change one thing each (price, part number, stock, unknown customer); a real third-party bank transfer that names no proforma invoice and is linked by Finance; and the receipts and order dashboard on real shipments. Every step is checked by the private test `data/spectra/demo.test.ts`. What is original, assumed or fabricated: [DATA_SOURCES.md](DATA_SOURCES.md).
@@ -60,14 +62,14 @@ Beacon Devices ordered 100 docking hubs (PC-4402) on 4 November with PO BD-PO-55
 - It lands on SHP-0004: AWB or BL **Present**, status **Resolved by a person**.
 - Open the **Order dashboard**: **ORD-1042 is now Ready to ship, owner Sam Tan, On track.** Blocked tile: 0.
 
-### 6. A new PO, from email to Navision (stories 1 and 2), as Sam
+### 6. A new PO, from email to approved export (stories 1 and 2), as Sam
 
 - **Inbox**, Import `po-lanka-tech-lt-po-2310.pdf`, **Confirm type**.
 - On the review page, click the unit price **11.90** on the right: the PDF jumps to it. *"Every value is shown where it was read."*
 - Flag "Similar part suggested": the customer wrote AB-1234X. Keep "Remember this fix" ticked and click **Use AB1234X**. *"Next time, the same mistake is suggested from memory, and it still waits for a click."*
 - Flag "Price differs from Navision": open "Accept this difference as it is", reason *"Special deal agreed by phone"*. *"An override needs a reason and a name."*
 - Click the suggested ship date button. Then **Preview the export**: the exact file that will be written. **Approve and export.**
-- On the order page, **Download PI (PDF)**. Open **Mock Navision** to show the file that was written.
+- On the order page, **Download PI (PDF)**. Under **Navision exports**, download the approved JSON and compare it with the preview. Explain that staff still need to enter or import the order into Navision.
 
 ### 7. An SPR in two minutes (story 3), as Priya, then Janet
 
@@ -84,17 +86,17 @@ Beacon Devices ordered 100 docking hubs (PC-4402) on 4 November with PO BD-PO-55
 ### 9. Close: what it could mean (KPI replay)
 
 - Show `reports/kpi-replay.txt`. **Say first: "This is synthetic data and simulated staff. It shows how we will measure, not what Spectra will get."**
-- Order-processing time from PO arrival to Navision: mean 24.9 hours in the sample, 1.5 hours with the simulated staff.
+- The simulated team took 1.5 hours on average from receiving a PO to approving its export. The synthetic baseline took 24.9 hours to create an order in Navision. We need ERP confirmation times before we can compare them.
 - 36 of 36 seeded errors flagged (part numbers, prices, stock, unknown customers, receipt differences), with 0 false alarms.
-- SPR turnaround: mean 83.7 hours in the sample, 52.4 hours with reminders and the stand-in.
-- Overdue orders: 21 of 60 in both, because the replay ships on the sample's dates. 12 of the 21 had an alert before the promised date; 9 were late for reasons the system cannot see.
+- Mean SPR turnaround was 83.7 hours in the synthetic sample and 39.6 hours in this simulation.
+- The replay used the sample shipping dates. Of the 21 overdue orders out of 60, 15 triggered a warning before the promised date. Six were late for reasons outside the system.
 - End with the next step: *"Run this on Spectra's six months of real data."*
 
 ## Questions you may get
 
 | Question | Answer |
 |---|---|
-| Does it connect to Navision? | Not yet: the POC writes import files after a person approves a preview. The connection sits behind one interface ([NAVISION_ADAPTER.md](NAVISION_ADAPTER.md)); the right way in depends on Spectra's Navision version and IT. |
+| Does it connect to Navision? | OrderFlow checks a synthetic snapshot and saves approved files. Spectra’s IT team needs to confirm the version and [available interfaces](NAVISION_ADAPTER.md#what-spectra-needs-to-confirm) before we can connect. |
 | What if the AI reads a value wrong? | A person sees every value next to the PDF and corrects it; the correction is logged. The rules then check the corrected value. The golden test measures the reader separately from the rules. |
 | Can it stop a wrong warehouse count? | No. It compares what the documents and Navision say and alerts a person in time. We say "detect and alert", never "prevent". |
 | Where is this on AWS? | [AWS_MAPPING.md](AWS_MAPPING.md): S3 for files, Textract and Bedrock for reading, SES and SNS for messages, EventBridge Scheduler for due jobs, Step Functions for the SPR flow, Cognito for sign-in. |

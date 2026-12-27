@@ -18,5 +18,5 @@
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "**/*.mts", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
-  "exclude": ["node_modules", "storage", "playwright-report", "test-results"]
+  "exclude": [".e2e", "node_modules", "storage", "playwright-report", "test-results"]
 }

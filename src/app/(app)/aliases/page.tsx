@@ -12,8 +12,9 @@ import { removeAliasAction } from "./actions";
 
 export default async function AliasesPage(props: PageProps<"/aliases">) {
   const searchParams = await props.searchParams;
-  const persona = await requireArea("aliases");
-  const aliases = await listAliases(await getDeps());
+  const member = await requireArea("aliases");
+  const deps = await getDeps();
+  const aliases = await listAliases(deps);
 
   return (
     <>
@@ -46,12 +47,12 @@ export default async function AliasesPage(props: PageProps<"/aliases">) {
                 <td className="mono">{alias.fromPartNo}</td>
                 <td className="mono">{alias.toItemNo}</td>
                 <td>{alias.createdBy}</td>
-                <td className="nowrap">{formatDateTime(alias.createdAt)}</td>
+                <td className="nowrap">{formatDateTime(alias.createdAt, deps.config.timeZone)}</td>
                 <td className="right">
                   {alias.timesConfirmed} time{alias.timesConfirmed === 1 ? "" : "s"}
                 </td>
                 <td>
-                  {persona.role === "sales" ? (
+                  {member.role === "sales" ? (
                     <form action={removeAliasAction}>
                       <input type="hidden" name="fromPartNo" value={alias.fromPartNo} />
                       <button className="btn btn-danger btn-small" type="submit">

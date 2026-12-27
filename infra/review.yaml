@@ -1,0 +1,21 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private baseline for the OrderFlow AWS Well-Architected review.
+Resources:
+  Workload:
+    Type: AWS::WellArchitected::Workload
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      WorkloadName: !Sub "${AWS::StackName} assessment"
+      Environment: PREPRODUCTION
+      AwsRegions: [!Ref AWS::Region]
+      Lenses: [wellarchitected]
+      ReviewOwner: OrderFlow project team
+      Description: Synthetic order capture, purchase, payments and fulfilment assessment on EC2 and private RDS in Singapore.
+      Notes: Technical evidence baseline for Week 16. Unverified practices remain open. No customer data or production availability commitment.
+      Tags:
+        - { Key: Project, Value: OrderFlow }
+        - { Key: Environment, Value: Assessment }
+Outputs:
+  WorkloadId:
+    Value: !GetAtt Workload.WorkloadId

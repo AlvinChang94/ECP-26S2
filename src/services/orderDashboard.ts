@@ -17,12 +17,12 @@ import {
   summarizeOrders,
 } from "@/domain/order/status";
 import { derivePaymentState, isLatePayer } from "@/domain/payment/status";
-import { addDays, businessDate } from "@/domain/time";
+import { shiftDate, businessDate } from "@/domain/time";
 import { recordAudit } from "./audit";
 import type { Deps } from "./deps";
-import { getFulfilment } from "./fulfilment";
+import { loadOrderSupply } from "./fulfilment";
 import { getOrder } from "./orders";
-import { loadPoReview } from "./poReview";
+import { draftFindings } from "./poReview";
 import { listShipments, type ShipmentView } from "./shipments";
 
 type DashboardDeps = Pick<Deps, "db" | "navision" | "config" | "clock">;
@@ -40,53 +40,82 @@ export type OrderOverview = {
 };
 
 /** Things that are the same for every order in one request, read once. */
-type Context = { now: Date; shipments: ShipmentView[]; staff: StaffMember[]; people: OrderState["people"] };
+type Context = Awaited<ReturnType<typeof loadContext>>;
 
-async function loadContext(deps: DashboardDeps, now: Date): Promise<Context> {
-  const staff = (await deps.navision.getStaffDirectory()).staff;
+function groupByOrder<T>(rows: T[], key: (row: T) => string | null) {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const orderNo = key(row);
+    if (!orderNo) continue;
+    const entries = grouped.get(orderNo) ?? [];
+    entries.push(row);
+    grouped.set(orderNo, entries);
+  }
+  return grouped;
+}
+
+async function loadContext(deps: DashboardDeps, now: Date, orders: OrderRow[], supply = loadOrderSupply(deps, orders)) {
+  const orderNo = { in: orders.map(row => row.orderNo) };
+  const [directory, shipments, { versions, fulfilment }, sprs, proofs] = await Promise.all([
+    deps.navision.getStaffDirectory(), listShipments(deps, now, { orderNos: new Set(orderNo.in), supply }),
+    supply,
+    deps.db.spr.findMany({ where: { sourceOrderNo: orderNo }, orderBy: { sprNo: "asc" },
+      select: { sourceOrderNo: true, sprNo: true, status: true, assignedTo: true, partNo: true, quantity: true } }),
+    deps.db.paymentProof.findMany({ where: { orderNo }, select: { orderNo: true } }),
+  ]);
+  const staff = directory.staff;
+  const draftIds = new Set(orders.filter(row => row.status === "open").map(row => row.currentPoVersionId));
+  const [documents, findings] = await Promise.all([
+    deps.db.document.findMany({ where: { id: { in: versions.map(v => v.documentId) } }, select: { id: true, confirmedBy: true } }),
+    draftFindings(deps, versions.filter(v => v.status === "draft" && draftIds.has(v.id))),
+  ]);
   const nameOf = (role: StaffMember["role"], fallback: string): string => staff.find((member) => member.role === role)?.name ?? fallback;
   return {
     now,
-    shipments: await listShipments(deps, now),
+    shipments: groupByOrder(shipments, row => row.orderNo),
+    findings,
+    current: new Map(versions.map(v => [v.id, v])),
+    confirmedBy: new Map(documents.map(d => [d.id, d.confirmedBy])),
+    proofs: new Set(proofs.map(p => p.orderNo)),
+    sprs: groupByOrder(sprs, row => row.sourceOrderNo),
+    fulfilment,
     staff,
     people: { sales: nameOf("sales", "Sales team"), finance: nameOf("finance", "Finance"), purchase: nameOf("purchase", "Purchase team") },
   };
 }
 
-async function buildOverview(deps: DashboardDeps, order: OrderRow, context: Context): Promise<OrderOverview> {
+function buildOverview(deps: DashboardDeps, order: OrderRow, context: Context): OrderOverview {
   const { now } = context;
   const exported = order.exportedAt !== null;
-  const current = order.currentPoVersionId ? await deps.db.poVersion.findUnique({ where: { id: order.currentPoVersionId } }) : null;
+  const current = order.currentPoVersionId ? context.current.get(order.currentPoVersionId) : null;
   const draftOpen = order.status === "open" && current?.status === "draft";
   const flags: OrderFlag[] = [];
 
   // Stories 1 and 2: findings on a PO that is still a draft (a new PO, or an amendment of an exported one).
   let salesOwner = context.people.sales;
   if (current) {
-    const document = await deps.db.document.findUnique({ where: { id: current.documentId } });
     // The sales team member who confirmed the PO looks after the order.
-    const confirmedBy = context.staff.find((member) => member.role === "sales" && member.name === document?.confirmedBy);
+    const confirmedBy = context.staff.find((member) => member.role === "sales" && member.name === context.confirmedBy.get(current.documentId));
     if (confirmedBy) salesOwner = confirmedBy.name;
   }
   if (draftOpen) {
-    const review = await loadPoReview(deps, order.orderNo);
-    for (const flag of review.flags) {
+    for (const flag of context.findings.get(current.documentId) ?? []) {
       flags.push({ code: flag.code, severity: flag.severity, field: flag.field, reason: flag.reason, data: flag.data, source: "po", sourceRef: order.orderNo, decided: flag.decision !== null });
     }
   }
 
   // Story 4: payment. "paid" comes only from Finance's confirmation on the order row.
-  const hasProof = exported ? (await deps.db.paymentProof.count({ where: { orderNo: order.orderNo } })) > 0 : false;
-  const payment = derivePaymentState({ piIssuedAt: order.piIssuedAt, paymentConfirmedAt: order.paymentConfirmedAt, hasProof }, now);
+  const hasProof = exported && context.proofs.has(order.orderNo);
+  const payment = derivePaymentState({ piIssuedAt: order.piIssuedAt, paymentConfirmedAt: order.paymentConfirmedAt, paymentReviewEventId: order.paymentReviewEventId, hasProof }, now);
 
   // Story 2: delivered against ordered.
-  const fulfilment = exported ? await getFulfilment(deps, order.orderNo) : null;
+  const fulfilment = exported ? context.fulfilment.get(order.orderNo) : null;
 
   // Story 3: SPRs raised for this order.
-  const sprs = await deps.db.spr.findMany({ where: { sourceOrderNo: order.orderNo }, orderBy: { sprNo: "asc" } });
+  const sprs = context.sprs.get(order.orderNo) ?? [];
 
   // Story 5: shipments that serve this order, with their findings.
-  const shipments = context.shipments.filter((view) => view.orderNo === order.orderNo);
+  const shipments = context.shipments.get(order.orderNo) ?? [];
   for (const view of shipments) {
     for (const flag of view.flags) {
       flags.push({ code: flag.code, severity: flag.severity, field: flag.field, reason: flag.reason, data: flag.data, source: "shipment", sourceRef: view.shipment.shipmentNo, decided: flag.decision !== null });
@@ -118,14 +147,14 @@ async function buildOverview(deps: DashboardDeps, order: OrderRow, context: Cont
     })),
     people: { ...context.people, sales: salesOwner },
   };
-  const result = deriveOrderStatus(state, flags, now, { shipDateAlertDays: deps.config.shipDateAlertDays });
+  const result = deriveOrderStatus(state, flags, now, { shipDateAlertDays: deps.config.shipDateAlertDays, timeZone: deps.config.timeZone });
   return { order, state, flags, result, customerUpdate: customerUpdate(state, result, flags), shipments };
 }
 
 /** Status, owner, next action, risk and tasks of one order. */
-export async function getOrderOverview(deps: DashboardDeps, orderNo: string): Promise<OrderOverview> {
-  const order = await getOrder(deps, orderNo);
-  return buildOverview(deps, order, await loadContext(deps, deps.clock.now()));
+export async function getOrderOverview(deps: DashboardDeps, input: string | OrderRow): Promise<OrderOverview> {
+  const order = typeof input === "string" ? await getOrder(deps, input) : input;
+  return buildOverview(deps, order, await loadContext(deps, deps.clock.now(), [order]));
 }
 
 export type DashboardFilter = {
@@ -154,17 +183,23 @@ function matchesFilter(overview: OrderOverview, filter: DashboardFilter): boolea
   if (status === "open" && (result.status === "shipped" || result.status === "cancelled")) return false;
   if (status === "risk" && result.shipRisk !== "at_risk" && result.shipRisk !== "late") return false;
   if (status !== "all" && status !== "open" && status !== "risk" && result.status !== status) return false;
-  const search = (filter.search ?? "").trim().toLowerCase();
-  if (!search) return true;
-  return [order.orderNo, order.customerName, order.poNumber, order.piNumber].some((value) => (value ?? "").toLowerCase().includes(search));
+  return matchesOrder(order, (filter.search ?? "").trim().toLowerCase());
 }
 
-/** The order dashboard: every order with its derived status. Closed orders sink to the bottom, urgent ones rise to the top. */
-export async function getOrderDashboard(deps: DashboardDeps, filter: DashboardFilter = {}): Promise<OrderDashboard> {
-  const context = await loadContext(deps, deps.clock.now());
-  const orders = await deps.db.order.findMany({ orderBy: { orderNo: "asc" } });
-  const all: OrderOverview[] = [];
-  for (const order of orders) all.push(await buildOverview(deps, order, context));
+function matchesOrder(order: OrderRow, search: string) {
+  return !search || [order.orderNo, order.customerName, order.poNumber, order.piNumber]
+    .some(value => value?.toLowerCase().includes(search));
+}
+
+/** Native clients need search results only. Avoid computing unrelated status, flags and summary tiles. */
+export async function listOrderOverviews(deps: DashboardDeps, query = ""): Promise<OrderOverview[]> {
+  const search = query.trim().toLowerCase();
+  const candidates = await deps.db.order.findMany({ orderBy: { orderNo: "asc" } });
+  const orders = search ? candidates.filter(order => matchesOrder(order, search)) : candidates;
+  if (!orders.length) return [];
+
+  const context = await loadContext(deps, deps.clock.now(), orders);
+  const all = orders.map(order => buildOverview(deps, order, context));
 
   const closed = (overview: OrderOverview): number => (overview.result.status === "shipped" || overview.result.status === "cancelled" ? 1 : 0);
   all.sort(
@@ -176,6 +211,12 @@ export async function getOrderDashboard(deps: DashboardDeps, filter: DashboardFi
       a.order.orderNo.localeCompare(b.order.orderNo),
   );
 
+  return all;
+}
+
+/** Web tiles and owner counts always describe the whole workload, even under a filter. */
+export async function getOrderDashboard(deps: DashboardDeps, filter: DashboardFilter = {}): Promise<OrderDashboard> {
+  const all = await listOrderOverviews(deps);
   const perPerson = new Map<string, { tasks: number; orders: Set<string> }>();
   for (const overview of all) {
     for (const task of overview.result.tasks) {
@@ -204,20 +245,23 @@ export async function getOrderDashboard(deps: DashboardDeps, filter: DashboardFi
 export async function shipDateAlertSweep(deps: Deps, now: Date): Promise<string[]> {
   const lines: string[] = [];
   // Only orders whose promised ship date is close enough (or already past) can need an alert.
-  const cutoff = businessDate(addDays(now, deps.config.shipDateAlertDays));
+  const cutoff = shiftDate(businessDate(now, deps.config.timeZone), deps.config.shipDateAlertDays);
   const candidates = await deps.db.order.findMany({ where: { status: "open", promisedShipDate: { not: null, lte: cutoff } }, orderBy: { orderNo: "asc" } });
-  let context: Context | null = null;
-
-  for (const order of candidates) {
+  if (!candidates.length) return lines;
+  const keys = candidates.map(order => shipDateAlertKey(order.orderNo, order.promisedShipDate!));
+  const sentKeys = new Set((await deps.db.outboxMessage.findMany({
+    where: { dedupeKey: { in: keys } }, select: { dedupeKey: true },
+  })).map(row => row.dedupeKey));
+  const unsent = candidates.filter((_, i) => !sentKeys.has(keys[i]));
+  if (!unsent.length) return lines;
+  const supply = loadOrderSupply(deps, unsent);
+  const { fulfilment } = await supply;
+  const pending = unsent.filter(order => fulfilment.get(order.orderNo)?.state !== "complete");
+  if (!pending.length) return lines;
+  const context = await loadContext(deps, now, pending, supply);
+  for (const order of pending) {
     if (!order.promisedShipDate) continue;
-    // One alert per order and promised date. Checked first because it is cheap.
-    const alreadySent = await deps.db.outboxMessage.findUnique({ where: { dedupeKey: shipDateAlertKey(order.orderNo, order.promisedShipDate) } });
-    if (alreadySent) continue;
-    // Fully delivered orders need no alert (also cheap, and most old orders are in this group).
-    if ((await getFulfilment(deps, order.orderNo))?.state === "complete") continue;
-
-    context ??= await loadContext(deps, now);
-    const overview = await buildOverview(deps, order, context);
+    const overview = buildOverview(deps, order, context);
     const { result } = overview;
     if (result.shipRisk !== "at_risk" && result.shipRisk !== "late") continue;
 

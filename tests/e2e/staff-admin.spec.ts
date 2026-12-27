@@ -1,0 +1,34 @@
+import { expect, test } from "@playwright/test";
+import { errorNotice, signInAs, successNotice } from "./helpers";
+
+test("manages a custom role on desktop and mobile while keeping staff out of administration", async ({ page }) => {
+  await signInAs(page, "alex");
+  await page.goto("/settings/permissions");
+  await page.getByText("Add role", { exact: true }).click();
+  await page.getByLabel("Role name", { exact: true }).fill("Regional sales");
+  await page.getByLabel("Workflow template").selectOption("sales");
+  await page.getByRole("button", { name: "Create role" }).click();
+  await expect(successNotice(page)).toContainText("Role created");
+  const access = page.getByLabel("Regional sales · Inbox, upload and documents");
+  await expect(access).not.toBeChecked();
+  await access.check();
+  await page.getByRole("button", { name: "Save permissions" }).click();
+  await expect(successNotice(page)).toContainText("Role permissions saved");
+  await page.reload();
+  await expect(access).toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.locator("summary").filter({ hasText: "Regional sales" }).click();
+  await page.getByLabel("Rename Regional sales").fill("Sales support");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(successNotice(page)).toContainText("Role renamed");
+  await page.locator("summary").filter({ hasText: "Sales support" }).click();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Delete role" }).click();
+  await expect(successNotice(page)).toContainText("Role deleted");
+  await expect(page.getByText("Sales support")).toHaveCount(0);
+  await page.getByRole("link", { name: "Manage users" }).click();
+  await expect(page.getByRole("heading", { name: "Staff directory" })).toBeVisible();
+  await signInAs(page, "sam");
+  await page.goto("/settings/users");
+  await expect(errorNotice(page)).toContainText("Administration is not part");
+});

@@ -4,10 +4,10 @@ Nothing here is a fact about Spectra. Each line is something the proof of concep
 
 | # | We assume | Where it matters | To confirm with Spectra |
 |---|---|---|---|
-| A1 | The quantity the warehouse received reaches us through Navision (the `goodsReceipts` file in the POC). | Story 5 quantity reconciliation | How do warehouse counts get recorded today, and can we read them? |
-| A2 | After Janet approves, the SPR is only an approved SPR. Creating the vendor PO is a separate draft that a person approves before anything is exported. The POC stops at the approved SPR (the vendor PO step is a labelled STUB). | Story 3 | Should the system prepare the vendor PO draft? Who releases it? |
-| A3 | How we may connect to Navision is not confirmed. The POC reads and writes plain JSON files (`data/navision`). | Everything that reads Navision | Navision version, and whether an API, web services or file import is available (see NAVISION_ADAPTER.md). |
-| A4 | Navision holds, per item, a sales price and a last purchase price. | Story 1 price check, story 3 pre-fill, `SHOW_MARGIN` | Which price fields exist and may be read. |
+| A1 | OrderFlow adds receipts recorded by Purchase to the quantities in the synthetic `goodsReceipts` snapshot. | Story 5 quantity reconciliation | How do warehouse counts get recorded today, and can we read them? |
+| A2 | Approval prepares a vendor PO draft. Purchase releases it separately in OrderFlow. No vendor PO is posted to the ERP. | Story 3 | Should the system prepare the vendor PO draft? Who releases it? |
+| A3 | The AWS demo reads a synthetic snapshot from RDS and stores approved files in S3. Spectra’s access method is unconfirmed. | Everything that reads Navision | Navision version, and whether an API, web services or file import is available (see [Navision handoff](NAVISION_ADAPTER.md)). |
+| A4 | Navision holds, per item, a sales price and a last purchase price. | Story 1 price check, story 3 pre-fill, the dashboard margin setting | Which price fields exist and may be read. |
 | A5 | An SPR can be raised from a shortage on a customer order (suggested) or typed in directly for restocking. | Story 3 | The briefing notes say Spectra only sells from inventory and that suggestions are "a novelty": is the suggestion list wanted? |
 | A6 | Customers pay in advance (the PI is paid before goods ship). A "credit" term exists in the data model but no sample uses it. | Story 4, order status | Which payment terms are in use. |
 | A7 | A sales team member sets the promised ship date when approving the order. | Stories 2 and 6 | Where the promised date comes from today. |

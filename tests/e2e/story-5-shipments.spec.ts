@@ -15,18 +15,30 @@ test.describe("Story 5: receipts and shipment documents", () => {
 
     // Invoice 100, packing list 100, received 95 in Navision.
     await expect(page.getByTestId("qty-row-PC-4402")).toContainText("5 units short");
+    const sources = page.getByTestId("receipt-sources");
+    await sources.locator("summary").click();
+    await expect(sources).toContainText("GR-2048");
+    await expect(sources.getByRole("cell")).toHaveText(["95", "0", "95"]);
     await expect(page.getByTestId("checklist-invoice")).toContainText("Present");
     await expect(page.getByTestId("checklist-awb_bl")).toContainText("Missing");
     await expect(page.getByTestId("due-date")).toContainText("Required documents are due on");
     // The wording is "due date" throughout.
     await expect(page.locator("body")).not.toContainText(/cut-?off/i);
 
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.getByTestId("flag-QTY_VARIANCE").locator("input[name=reason]").fill("Decision from an old tab");
     const finding = page.getByTestId("flag-QTY_VARIANCE");
     await finding.locator("input[name=reason]").fill("Vendor confirmed the 5 missing units ship next week");
     await page.getByTestId("resolve-QTY_VARIANCE").click();
     await expect(successNotice(page)).toContainText("Resolution recorded by Peter Goh");
     await expect(page.getByTestId("flag-QTY_VARIANCE")).toContainText("Resolved by Peter Goh");
     await expect(page.getByTestId("audit-trail")).toContainText("Peter Goh recorded a resolution");
+
+    await other.getByTestId("resolve-QTY_VARIANCE").click();
+    await expect(errorNotice(other)).toContainText("The shipment changed");
+    await expect(other.getByTestId("flag-QTY_VARIANCE")).toContainText("Resolved by Peter Goh");
+    await other.close();
 
     // An alert about the missing documents was raised before the due date and is in the Outbox.
     await page.goto("/outbox?type=document_due_alert");

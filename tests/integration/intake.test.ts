@@ -3,7 +3,7 @@
 // To extend: each test builds its own temporary workspace, so tests never affect each other.
 import { copyFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listEntityTimeline } from "@/services/audit";
 import { loadDocument } from "@/services/documents";
 import { UserError } from "@/services/errors";
@@ -13,6 +13,23 @@ import { captureCustomerPo, exportedOrder } from "../helpers/flows";
 import { createWorkspace, DATA_DIR, readDataFile, SAM, type TestWorkspace } from "../helpers/workspace";
 
 let workspace: TestWorkspace;
+
+it("rolls back the type, audit and route together if order creation fails", async () => {
+  const { deps } = workspace;
+  const { documentId } = await ingestDocument(deps, SAM, { bytes: readDataFile("golden/files/po-clean-a.pdf"),
+    fileName: "order.pdf", channel: "upload", sender: null });
+  const initial = await deps.db.document.findUniqueOrThrow({ where: { id: documentId } });
+  const count = await deps.db.auditEvent.count();
+  const lookup = vi.spyOn(deps.navision, "getCustomerByName").mockRejectedValueOnce(new Error("Reference unavailable"));
+  await expect(confirmDocumentType(deps, SAM, documentId, "customer_po")).rejects.toThrow("Reference unavailable");
+  lookup.mockRestore();
+  expect(await deps.db.document.findUnique({ where: { id: documentId } })).toEqual(initial);
+  expect(await deps.db.auditEvent.count()).toBe(count);
+  expect(await deps.db.order.count()).toBe(0);
+  const retried = await confirmDocumentType(deps, SAM, documentId, "customer_po");
+  expect(retried.routedId).toMatch(/^ORD-/);
+  expect(await deps.db.order.count()).toBe(1);
+});
 beforeEach(() => {
   workspace = createWorkspace();
 });

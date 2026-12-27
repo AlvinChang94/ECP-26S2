@@ -10,7 +10,7 @@ function shown(value: string | null): string {
   return value === null ? "(empty)" : value;
 }
 
-export function FieldHistory({ orderNo, spec, edits, canEdit }: { orderNo: string; spec: DocumentTypeSpec; edits: FieldEdit[]; canEdit: boolean }) {
+export function FieldHistory({ timeZone, orderNo, spec, edits, canEdit }: { timeZone: string; orderNo: string; spec: DocumentTypeSpec; edits: FieldEdit[]; canEdit: boolean }) {
   const fields = [...new Set(edits.map((edit) => edit.field))];
   if (fields.length === 0) {
     return <p className="muted">No changes.</p>;
@@ -38,7 +38,7 @@ export function FieldHistory({ orderNo, spec, edits, canEdit }: { orderNo: strin
               {history.map((edit) => (
                 <li key={edit.id}>
                   <div className="timeline-time">
-                    {formatDateTime(edit.at)} · {edit.actorName} · {edit.action === "field_undo" ? "undo" : "edit"}
+                    {formatDateTime(edit.at, timeZone)} · {edit.actorName} · {edit.action === "field_undo" ? "undo" : "edit"}
                   </div>
                   <div>
                     <span className="mono">{shown(edit.oldValue)}</span> → <span className="mono">{shown(edit.newValue)}</span>

@@ -7,7 +7,8 @@ import { loadConfig } from "../../src/adapters/config";
 import type { Actor } from "../../src/domain/audit";
 import { sha256OfBytes } from "../../src/domain/hash";
 import { buildDeps, type Deps, SPECTRA_ORIGINALS_SETTING } from "../../src/services/deps";
-import { editDocumentField } from "../../src/services/documentEdit";
+import { workflowTransaction } from "../../src/services/transaction";
+import { editDocumentFields } from "../../src/services/documentEdit";
 import { recordDelivery } from "../../src/services/fulfilment";
 import { confirmDocumentType, ingestDocument } from "../../src/services/intake";
 import { linkDocumentToShipment, resolveShipmentTarget } from "../../src/services/shipments";
@@ -49,9 +50,10 @@ async function importOriginals(deps: Deps, manifest: z.infer<typeof manifestSche
     const documentId = existing?.id ?? (await ingestDocument(deps, actor, { bytes, fileName: entry.file, channel: "upload", sender: null })).documentId;
     const route = await confirmDocumentType(deps, actor, documentId, entry.type);
     if (!route.routedId && entry.readings) {
-      for (const [field, value] of Object.entries(entry.readings)) {
-        await editDocumentField(deps, actor, { documentId, field, value, orderNo: entry.shipment, reason: "Read from the original PDF." });
-      }
+      const changes = Object.entries(entry.readings).map(([field, value]) => ({ field, value }));
+      await workflowTransaction(deps, scoped => editDocumentFields(scoped, actor, {
+        documentId, changes, orderNo: entry.shipment, reason: "Read from the original PDF.",
+      }));
     }
     if (entry.order && route.routedId !== entry.order) throw new Error(`The original PDF did not open the expected order: ${entry.file}`);
     if (entry.shipment) {
@@ -80,7 +82,7 @@ async function importOriginals(deps: Deps, manifest: z.infer<typeof manifestSche
 
 async function main() {
   if (existsSync(".env.presentation")) process.loadEnvFile(".env.presentation");
-  const config = loadConfig({ ...process.env, DATA_PACK: "spectra-originals", NOTIFIER: "outbox", EXTRACTOR: "default" });
+  const config = loadConfig({ ...process.env, DATA_PACK: "spectra-originals", NOTIFIER: "outbox" });
   const manifest = manifestSchema.parse(JSON.parse(readFileSync(path.join(path.dirname(config.navisionDir), "originals.json"), "utf8")));
   const mysql = config.databaseUrl.startsWith("mysql://");
   if (!mysql) mkdirSync(path.dirname(config.databaseUrl.slice("file:".length)), { recursive: true, mode: 0o700 });

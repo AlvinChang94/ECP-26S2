@@ -32,9 +32,7 @@ const settings = {
   S3_BUCKET: original.S3_BUCKET,
   AWS_REGION: stack.AWS_REGION,
   NOTIFIER: "outbox",
-  EXTRACTOR: "default",
   APP_BASE_URL: `http://127.0.0.1:${port}`,
-  JOBS_SECRET: existing.JOBS_SECRET ?? randomBytes(32).toString("hex"),
   APPROVAL_LINK_SECRET: existing.APPROVAL_LINK_SECRET ?? randomBytes(32).toString("hex"),
 };
 const temporary = `${target}.${process.pid}`;

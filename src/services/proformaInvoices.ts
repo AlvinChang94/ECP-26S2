@@ -4,13 +4,20 @@
 import type { DocumentRow, OrderRow } from "@/adapters/db";
 import type { Actor } from "@/domain/audit";
 import { DETACH_WORDS, type DetachCause } from "@/domain/documents";
-import { displayMoney, formatMoney, parseMoney } from "@/domain/money";
+import { displayMoney, formatMoney, normalizeCurrency, parseMoney } from "@/domain/money";
 import { normalizeReference } from "@/domain/payment/matching";
 import { sameCompany } from "@/domain/po/partMatch";
 import { parseDateText, startOfBusinessDay } from "@/domain/time";
 import { recordAudit } from "./audit";
 import type { Deps } from "./deps";
 import { loadDocumentRow } from "./documents";
+import { requireThat } from "./errors";
+import { invoiceGuard, reviewRevisedPayment, sameInvoice } from "./invoiceRevision";
+
+const PI_WITHDRAWAL = {
+  removed: "The proforma invoice it came from was removed.",
+  retyped: "The proforma invoice it came from was given another document type.",
+};
 
 /** "EMAIL" and "BY EMAIL" in the customer PO box mean the customer sent no PO number. */
 function customerPoNumber(value: string | null | undefined): string | null {
@@ -21,24 +28,28 @@ function customerPoNumber(value: string | null | undefined): string | null {
 async function findOrder(deps: Pick<Deps, "db">, piNumber: string, poNumber: string | null, customerName: string | null): Promise<OrderRow | null> {
   const wanted = normalizeReference(piNumber);
   const open = await deps.db.order.findMany({ where: { status: "open" }, orderBy: { receivedAt: "asc" } });
-  const byPi = open.find((order) => [order.orderNo, order.piNumber].some((number) => number !== null && normalizeReference(number) === wanted));
-  if (byPi) return byPi;
-  if (!poNumber) return null;
-  return (
-    open.find(
-      (order) => order.poNumber !== null && normalizeReference(order.poNumber) === normalizeReference(poNumber) && (!customerName || !order.customerName || sameCompany(order.customerName, customerName)),
-    ) ?? null
-  );
+  const byPi = open.filter(order => [order.orderNo, order.piNumber].some(number => number && normalizeReference(number) === wanted));
+  const matchesCustomer = (order: OrderRow) => !customerName || !order.customerName || sameCompany(order.customerName, customerName);
+  const matchesPo = (order: OrderRow) => !!poNumber && !!order.poNumber && normalizeReference(order.poNumber) === normalizeReference(poNumber);
+  requireThat(byPi.length <= 1, "Multiple orders match this invoice number. Check the reference in Navision.");
+  if (byPi.length) {
+    requireThat(matchesCustomer(byPi[0]) && (!poNumber || !byPi[0].poNumber || matchesPo(byPi[0])),
+      "The invoice number belongs to a different customer or PO. Check the reference in Navision.");
+    return byPi[0];
+  }
+  const candidates = open.filter(order => matchesPo(order) && matchesCustomer(order));
+  requireThat(candidates.length <= 1, "Multiple orders match this PO. Check the invoice reference in Navision.");
+  return candidates[0] ?? null;
 }
 
 /**
  * Records a confirmed proforma invoice. Three cases:
  *  - the order was captured from the customer's PO (same PO number): the PI's number and total replace the provisional ones;
  *  - the PI was imported before: nothing new;
- *  - no order exists (the customer ordered by email): the order starts from the PI. It is already in Navision, so nothing is exported.
+ *  - no order exists (the customer ordered by email): the order starts from the PI. No PO is exported.
  * Nothing is posted anywhere: the PI was printed by Navision.
  */
-export async function attachProformaInvoice(deps: Pick<Deps, "db" | "clock" | "navision">, actor: Actor, document: DocumentRow): Promise<{ orderNo: string | null }> {
+export async function attachProformaInvoice(deps: Pick<Deps, "db" | "clock" | "navision" | "config">, actor: Actor, document: DocumentRow): Promise<{ orderNo: string | null }> {
   const { values } = await loadDocumentRow(deps, document);
   const piNumber = values.piNumber?.trim() || null;
   if (!piNumber) return { orderNo: null }; // without a PI number there is nothing to link; the document stays filed
@@ -47,16 +58,24 @@ export async function attachProformaInvoice(deps: Pick<Deps, "db" | "clock" | "n
   const amount = parseMoney(values.totalAmount);
   const totalAmount = amount ? formatMoney(amount) : null;
   const piDate = parseDateText(values.piDate);
-  const issuedAt = piDate ? startOfBusinessDay(piDate) : document.receivedAt;
+  const issuedAt = piDate ? startOfBusinessDay(piDate, deps.config.timeZone) : document.receivedAt;
   const now = deps.clock.now();
 
   const existing = await findOrder(deps, piNumber, poNumber, customerName);
   if (existing) {
-    if (existing.piNumber === piNumber && existing.totalAmount === totalAmount) return { orderNo: existing.orderNo };
-    await deps.db.order.update({
-      where: { orderNo: existing.orderNo },
-      data: { piNumber, piIssuedAt: issuedAt, totalAmount: totalAmount ?? existing.totalAmount, currency: values.currency ?? existing.currency },
+    const invoice = {
+      piNumber, totalAmount: totalAmount ?? existing.totalAmount, currency: normalizeCurrency(values.currency) ?? existing.currency,
+      customerNo: existing.customerNo, customerName: existing.customerName ?? customerName,
+    };
+    const unchanged = sameInvoice(existing, invoice, deps.config.fallbackCurrency);
+    if (unchanged && existing.piDocumentId && existing.currency === invoice.currency) return { orderNo: existing.orderNo };
+    requireThat(totalAmount || !existing.totalAmount, "Check the amount on the replacement invoice before attaching it.");
+    const claimed = await deps.db.order.updateMany({
+      where: invoiceGuard(existing), data: { ...invoice, piDocumentId: document.id, piIssuedAt: unchanged ? existing.piIssuedAt : issuedAt,
+        fulfilmentRevision: { increment: 1 } },
     });
+    requireThat(claimed.count === 1, "The invoice changed. Refresh the order before recording the invoice.");
+    await reviewRevisedPayment(deps.db, deps, actor, existing, invoice);
     await recordAudit(deps, {
       actor,
       action: "pi_recorded",
@@ -85,24 +104,31 @@ export async function attachProformaInvoice(deps: Pick<Deps, "db" | "clock" | "n
     exportedAt: issuedAt,
     promisedShipDate: navisionOrder?.promisedShipDate ?? null,
     paymentTerms: customer?.paymentTerms ?? "advance",
-    currency: values.currency ?? customer?.currency ?? null,
+    currency: normalizeCurrency(values.currency) ?? customer?.currency ?? null,
     totalAmount,
     piNumber,
+    piDocumentId: document.id,
     piIssuedAt: issuedAt,
   };
   // The order number is the PI number. An order withdrawn earlier from this same PI (its type was changed) is opened again.
-  await deps.db.order.upsert({
-    where: { orderNo: piNumber },
-    create: { orderNo: piNumber, ...fields, createdAt: now },
-    update: { ...fields, cancelledAt: null, cancelledBy: null, cancelReason: null },
-  });
+  const prior = await deps.db.order.findUnique({ where: { orderNo: piNumber }, select: { status: true } });
+  if (prior) {
+    const reopened = await deps.db.order.updateMany({
+      where: { orderNo: piNumber, status: "cancelled", currentPoVersionId: null, paymentConfirmedAt: null,
+        paymentReviewEventId: null, cancelReason: { in: Object.values(PI_WITHDRAWAL) } },
+      data: { ...fields, cancelledAt: null, cancelledBy: null, cancelReason: null },
+    });
+    requireThat(reopened.count === 1, "This invoice number belongs to an existing or cancelled order. Check it in Navision.");
+  } else {
+    await deps.db.order.create({ data: { orderNo: piNumber, ...fields, createdAt: now } });
+  }
   await recordAudit(deps, {
     actor,
     action: "order_created",
     entityType: "order",
     entityId: piNumber,
     orderNo: piNumber,
-    summary: `${actor.name} recorded ${piNumber} for ${customer?.name ?? customerName ?? "an unknown customer"} from Spectra's proforma invoice (the customer ordered without a PO document). It is already in Navision; nothing is exported.`,
+    summary: `${actor.name} recorded ${piNumber} for ${customer?.name ?? customerName ?? "an unknown customer"} from Spectra's proforma invoice (the customer ordered without a PO document). OrderFlow creates no sales order export for this PI.`,
   });
   return { orderNo: piNumber };
 }
@@ -111,16 +137,21 @@ export async function attachProformaInvoice(deps: Pick<Deps, "db" | "clock" | "n
 export async function detachProformaInvoice(deps: Pick<Deps, "db" | "clock">, actor: Actor, document: DocumentRow, cause: DetachCause = "retyped"): Promise<void> {
   if (!document.routedId) return;
   const order = await deps.db.order.findUnique({ where: { orderNo: document.routedId } });
-  if (!order || order.currentPoVersionId || order.paymentConfirmedAt || order.status !== "open") return;
-  await deps.db.order.update({
-    where: { orderNo: order.orderNo },
+  if (!order) return;
+  requireThat(!order.paymentConfirmedAt && !order.paymentReviewEventId, "This invoice is part of a confirmed payment. Keep the original document for Finance.");
+  if (order.status !== "open" || (order.piDocumentId && order.piDocumentId !== document.id)) return;
+  requireThat(!order.currentPoVersionId, "This confirmed invoice is attached to a PO. Record a replacement invoice before removing it.");
+  const withdrawn = await deps.db.order.updateMany({
+    where: { ...invoiceGuard(order), currentPoVersionId: null },
     data: {
       status: "cancelled",
       cancelledAt: deps.clock.now(),
       cancelledBy: actor.name,
-      cancelReason: cause === "removed" ? "The proforma invoice it came from was removed." : "The proforma invoice it came from was given another document type.",
+      cancelReason: PI_WITHDRAWAL[cause],
+      piDocumentId: null,
     },
   });
+  requireThat(withdrawn.count === 1, "The order changed. Refresh it before withdrawing the invoice.");
   await recordAudit(deps, {
     actor,
     action: "order_cancelled",

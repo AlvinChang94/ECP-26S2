@@ -2,6 +2,7 @@
 // Who calls it: the "Payments" link in the sidebar.
 // To extend: the board is built by getPaymentBoard() in src/services/payments.ts; statuses come from src/domain/payment/status.ts.
 import Link from "next/link";
+import { canOpen } from "@/domain/access";
 import { readMessages } from "@/app/_lib/forms";
 import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
@@ -10,7 +11,7 @@ import { PaymentBadge } from "@/components/PaymentBadge";
 import { displayMoney } from "@/domain/money";
 import { formatDate, formatDateTime } from "@/domain/time";
 import { getDeps } from "@/services/deps";
-import { getPaymentBoard, listVendorPayments } from "@/services/payments";
+import { getPaymentBoard, listVendorPayments, vendorCalendarDays } from "@/services/payments";
 import { linkProofAction } from "./actions";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -27,11 +28,12 @@ function dueText(daysUntilDue: number): string {
 
 export default async function PaymentsPage(props: PageProps<"/payments">) {
   const searchParams = await props.searchParams;
-  const persona = await requireArea("payments");
+  const member = await requireArea("payments");
   const deps = await getDeps();
   const board = await getPaymentBoard(deps);
   const vendorPayments = await listVendorPayments(deps);
-  const isFinance = persona.role === "finance";
+  const isFinance = member.role === "finance";
+  const showProofPdf = isFinance && canOpen(member, "inbox", deps.config.roleAccess);
   const linkable = board.rows.filter((row) => row.state.status !== "paid");
 
   return (
@@ -96,12 +98,12 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
             {board.rows.map((row) => (
               <tr key={row.order.orderNo} data-testid={`payment-row-${row.order.orderNo}`}>
                 <td>
-                  <Link href={`/orders/${row.order.orderNo}`}>{row.order.orderNo}</Link>
+                  {canOpen(member, "orders", deps.config.roleAccess) ? <Link href={`/orders/${row.order.orderNo}`}>{row.order.orderNo}</Link> : row.order.orderNo}
                 </td>
                 <td>{row.order.customerName}</td>
                 <td className="mono">{row.order.piNumber}</td>
                 <td className="right">
-                  {row.order.currency} {displayMoney(row.order.totalAmount)}
+                  {row.order.currency ?? deps.config.fallbackCurrency} {displayMoney(row.order.totalAmount)}
                 </td>
                 <td>{row.order.paymentTerms === "advance" ? "Advance" : "Credit"}</td>
                 <td>
@@ -111,14 +113,14 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
                   {row.proofs.length === 0 ? <span className="muted">none</span> : null}
                   {row.proofs.map((proof) => (
                     <div key={proof.proof.id}>
-                      {proof.summary}
+                      {proof.proof.lockedAt ? "Earlier payment" : proof.summary}
                       {proof.flags.some((flag) => flag.code === "PAYMENT_DUPLICATE") ? " · possible duplicate" : ""}
                     </div>
                   ))}
                 </td>
                 <td>
-                  <Link className={row.state.status === "proof_received" ? "btn btn-small" : "btn btn-secondary btn-small"} href={`/payments/${row.order.orderNo}`}>
-                    {row.state.status === "proof_received" ? "Review and confirm" : row.state.status === "paid" ? "View" : "Open"}
+                  <Link className={row.state.status === "proof_received" || row.state.status === "review_required" ? "btn btn-small" : "btn btn-secondary btn-small"} href={`/payments/${row.order.orderNo}`}>
+                    {row.state.status === "proof_received" || row.state.status === "review_required" ? "Review and confirm" : row.state.status === "paid" ? "View" : "Open"}
                   </Link>
                 </td>
               </tr>
@@ -145,7 +147,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
               {board.unmatched.map((proof) => (
                 <tr key={proof.proof.id}>
                   <td className="mono">
-                    <Link href={`/documents/${proof.document.id}`}>{proof.document.fileName}</Link>
+                    {showProofPdf ? <Link href={`/documents/${proof.document.id}`}>{proof.document.fileName}</Link> : proof.document.fileName}
                   </td>
                   <td>{proof.data.payerName}</td>
                   <td className="right">
@@ -163,7 +165,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
                           </option>
                           {linkable.map((row) => (
                             <option key={row.order.orderNo} value={row.order.orderNo}>
-                              {row.order.orderNo} · {row.order.customerName} · {row.order.currency} {displayMoney(row.order.totalAmount)}
+                              {row.order.orderNo} · {row.order.customerName} · {row.order.currency ?? deps.config.fallbackCurrency} {displayMoney(row.order.totalAmount)}
                             </option>
                           ))}
                         </select>
@@ -183,7 +185,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
       ) : null}
 
       <div className="card card-tight" data-testid="vendor-payments">
-        <div className="card-title">Vendor payments due in the next 7 days ({vendorPayments.length})</div>
+        <div className="card-title">Vendor payments due in the next {vendorCalendarDays(deps.config)} days ({vendorPayments.length})</div>
         <table className="table">
           <thead>
             <tr>
@@ -198,7 +200,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
             {vendorPayments.length === 0 ? (
               <tr>
                 <td colSpan={5} className="muted">
-                  No vendor payment falls due in the next seven days.
+                  No vendor payment falls due in the next {vendorCalendarDays(deps.config)} days.
                 </td>
               </tr>
             ) : null}
@@ -219,7 +221,7 @@ export default async function PaymentsPage(props: PageProps<"/payments">) {
                   ) : (
                     payment.remindersWritten.map((reminder) => (
                       <div key={reminder.daysBefore}>
-                        <span className="badge badge-ok">{reminder.daysBefore}-day reminder</span> {formatDateTime(reminder.at)}
+                        <span className="badge badge-ok">{reminder.daysBefore}-day reminder</span> {formatDateTime(reminder.at, deps.config.timeZone)}
                       </div>
                     ))
                   )}

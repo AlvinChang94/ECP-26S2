@@ -6,7 +6,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // These packages load native code or worker files from node_modules,
   // so Node must load them directly instead of the bundler copying them.
-  serverExternalPackages: ["pdfjs-dist", "better-sqlite3", "@prisma/adapter-better-sqlite3"],
+  serverExternalPackages: ["pdfjs-dist", "tesseract.js", "better-sqlite3", "@prisma/adapter-better-sqlite3"],
 };
 
 export default nextConfig;

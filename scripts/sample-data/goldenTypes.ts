@@ -60,6 +60,5 @@ export const GoldenContextSchema = z.object({
 
 export type GoldenCase = z.infer<typeof GoldenCaseSchema>;
 export type GoldenDocument = z.infer<typeof GoldenDocumentSchema>;
-export type GoldenCasesFile = z.infer<typeof GoldenCasesFileSchema>;
 export type GoldenContext = z.infer<typeof GoldenContextSchema>;
 export type ExpectedFlag = z.infer<typeof ExpectedFlagSchema>;

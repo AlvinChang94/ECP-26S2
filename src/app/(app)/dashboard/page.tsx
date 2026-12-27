@@ -5,6 +5,8 @@ import Link from "next/link";
 import { oneParam } from "@/app/_lib/highlights";
 import { requireArea } from "@/app/_lib/session";
 import { OrderStatusBadge, ShipRiskBadge } from "@/components/OrderBadges";
+import { readMessages } from "@/app/_lib/forms";
+import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { ORDER_STATUS_LABELS, type OrderStatus } from "@/domain/order/status";
 import { formatDate } from "@/domain/time";
@@ -20,7 +22,7 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
 
 export default async function DashboardPage(props: PageProps<"/dashboard">) {
   const searchParams = await props.searchParams;
-  const persona = await requireArea("orders");
+  const member = await requireArea("orders");
   const deps = await getDeps();
   const search = oneParam(searchParams.search) ?? "";
   const status = oneParam(searchParams.status) ?? "all";
@@ -30,9 +32,8 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
 
   return (
     <>
-      <PageHeader
-        title="Order dashboard"
-      />
+      <PageHeader title="Order dashboard" />
+      <Notices messages={readMessages(searchParams)} />
 
       <div className="grid-4" style={{ marginBottom: 16 }}>
         <div className="tile">
@@ -168,7 +169,7 @@ export default async function DashboardPage(props: PageProps<"/dashboard">) {
               <tr key={entry.assignee}>
                 <td>
                   {entry.assignee}
-                  {entry.assignee === persona.name ? <span className="muted small"> (you)</span> : null}
+                  {entry.assignee === member.name ? <span className="muted small"> (you)</span> : null}
                 </td>
                 <td className="right">{entry.tasks}</td>
                 <td className="right">{entry.orders}</td>

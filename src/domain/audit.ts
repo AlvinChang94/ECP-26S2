@@ -6,14 +6,14 @@ import type { StaffRole } from "./navision";
 /** The staff roles (the deck's five plus the IT administrator), plus "system" for things the rules did by themselves (never a decision). */
 export type ActorRole = StaffRole | "system";
 
-export type Actor = { name: string; role: ActorRole };
+export type Actor = { id?: string; name: string; role: ActorRole; roleId?: string };
 
 export const SYSTEM_ACTOR: Actor = { name: "OrderFlow (system)", role: "system" };
 
 export const ROLE_LABELS: Record<ActorRole, string> = {
   sales: "Sales team member",
   product_manager: "Product manager",
-  approver: "Approver (Janet)",
+  approver: "Approver",
   finance: "Finance",
   purchase: "Purchase team",
   admin: "IT administrator",
@@ -36,12 +36,16 @@ export const AUDIT_ACTIONS = [
   "order_created",
   "customer_card_proposed",
   "export_approved",
+  "export_downloaded",
   "po_amended",
   "order_cancelled",
   "delivery_recorded",
   "pi_downloaded",
   "pi_recorded",
   // SPR
+  "vendor_order_prepared",
+  "vendor_order_changed",
+  "goods_arrived",
   "spr_created",
   "spr_draft_edited",
   "spr_submitted",
@@ -58,6 +62,7 @@ export const AUDIT_ACTIONS = [
   "proof_matched",
   "proof_linked",
   "payment_confirmed",
+  "payment_review_required",
   "payment_reminder_drafted",
   "payment_reminder_sent",
   "vendor_payment_reminder",
@@ -74,6 +79,8 @@ export const AUDIT_ACTIONS = [
   "jobs_run",
   "clock_changed",
   "email_settings_changed",
+  "application_settings_changed",
+  "ai_provider_checked",
   "email_verification_requested",
 ] as const;
 

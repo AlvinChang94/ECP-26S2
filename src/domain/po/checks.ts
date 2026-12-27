@@ -47,7 +47,7 @@ function checkHeader(po: CustomerPo, context: PoCheckContext): Flag[] {
         makeFlag({
           code: "NEW_CUSTOMER_CARD",
           field: "customerName",
-          reason: `A new customer card for "${po.customerName}" will be written to Navision together with this order when you approve the export.`,
+          reason: `A new customer card for "${po.customerName}" will be saved alongside the order file when you approve the export.`,
           values: [po.customerName],
         }),
       );
@@ -304,7 +304,7 @@ export function checkExportReadiness(po: CustomerPo): Flag[] {
       makeFlag({
         code: "MISSING_FIELD",
         field: "promisedShipDate",
-        reason: "The promised ship date is not set. Enter the date agreed with the customer; it is written to Navision with the order.",
+        reason: "The promised ship date is not set. Enter the date agreed with the customer to include it in the order export.",
       }),
     ];
   }

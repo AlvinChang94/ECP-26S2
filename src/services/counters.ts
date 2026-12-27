@@ -12,7 +12,7 @@ const SEQUENCES = {
 export type SequenceName = keyof typeof SEQUENCES;
 
 /** Returns the next reference of a sequence, for example "ORD-1043". */
-export async function nextReference(deps: Pick<Deps, "db">, name: SequenceName): Promise<string> {
+export async function nextReference(deps: { db: Pick<Deps["db"], "counter"> }, name: SequenceName): Promise<string> {
   const sequence = SEQUENCES[name];
   const row = await deps.db.counter.upsert({
     where: { name },

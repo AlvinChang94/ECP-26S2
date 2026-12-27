@@ -27,6 +27,15 @@ model Document {
   sender             String?
   receivedAt         DateTime
   receivedBy         String
+  intakeRole         String?
+  sourceVersion      String?
+  receiptKey         String?   @unique
+  requestedType      String?
+  processing         String    @default("ready")
+  leaseUntil         DateTime?
+  attempts           Int       @default(0)
+  readerNote         String?
+  readingId          String?
   detectedType       String // the extractor's guess, or "unknown"
   detectedConfidence Int // 0 to 100
   detectedReasons    String? // LONG TEXT. Why the extractor chose this type, one sentence per line.
@@ -42,6 +51,8 @@ model Document {
   routedId           String? // order number, PaymentProof id or shipment number
   createdAt          DateTime
 
+  @@index([processing, leaseUntil])
+  @@index([intakeRole, receivedAt])
   @@index([sha256])
   @@index([typeStatus])
   @@index([reference])
@@ -52,6 +63,7 @@ model Document {
 model AuditEvent {
   id         Int      @id @default(autoincrement())
   at         DateTime
+  actorId    String?
   actorName  String
   actorRole  String // sales | product_manager | approver | finance | purchase | system
   action     String // see src/domain/audit.ts for the list
@@ -76,6 +88,7 @@ model Order {
   customerNo         String? // Navision customer number, known once matched or created
   status             String // open | cancelled (the dashboard status is derived in src/domain/order/status.ts)
   currentPoVersionId String?
+  fulfilmentRevision Int       @default(0) // serializes exports and partial deliveries
   receivedAt         DateTime // when the first PO document arrived
   exportedAt         DateTime? // first time the order was written to the Navision export folder
   promisedShipDate   String? // YYYY-MM-DD, copied from the approved PO version
@@ -83,10 +96,12 @@ model Order {
   currency           String?
   totalAmount        String? // decimal string, from the exported lines
   piNumber           String?
+  piDocumentId       String? // confirmed source PDF, if supplied by Sales
   piIssuedAt         DateTime?
   paymentConfirmedAt DateTime?
   paymentConfirmedBy String?
   paymentConfirmNote String? // LONG TEXT. Override reason when the proof did not match exactly.
+  paymentReviewEventId Int? // AuditEvent with the superseded confirmation, until Finance reconciles the revision
   cancelledAt        DateTime?
   cancelledBy        String?
   cancelReason       String? // LONG TEXT
@@ -167,11 +182,13 @@ model Spr {
   currency        String
   quantity        Int
   reason          String // LONG TEXT
-  sellPrice       String? // only used when SHOW_MARGIN is on
+  sellPrice       String? // only used when the administrator enables margin visibility
   sourceOrderNo   String? // the customer order whose shortage triggered this SPR
+  requesterId     String?
   requestedBy     String
   createdAt       DateTime
   submittedAt     DateTime?
+  assigneeId      String?
   assignedTo      String? // who must decide right now: Janet or her stand-in
   routingNote     String? // why it went to the stand-in (planned leave or 72 hours without a decision)
   escalatedAt     DateTime?
@@ -193,6 +210,7 @@ model Spr {
 model ApprovalToken {
   id        String    @id @default(cuid())
   sprNo     String
+  recipientId String?
   recipient String
   tokenHash String    @unique
   issuedAt  DateTime
@@ -227,6 +245,7 @@ model OutboxMessage {
   type       String // see src/domain/notifications.ts for the list
   toName     String
   toAddress  String
+  recipientStaffId String? // retained across renames and account removal
   subject    String // LONG TEXT
   body       String // LONG TEXT
   status     String // draft (a person must review and click Send) | sent
@@ -237,8 +256,13 @@ model OutboxMessage {
   orderNo    String?
   dedupeKey  String?   @unique // set for reminders so the same one is never written twice
   deliveredAt   DateTime? // when Amazon SES accepted the email; null when the message only lives in the Outbox (local mode)
+  dispatchState String @default("legacy")
+  dispatchAt DateTime?
+  sesId String?
   deliveryError String? // LONG TEXT. Why SES could not send it; the Outbox row is kept either way
 
+  @@index([dispatchState, dispatchAt])
+  @@index([recipientStaffId, id])
   @@index([type])
   @@index([orderNo])
 }
@@ -251,6 +275,7 @@ model PaymentProof {
   matchResult   String // exact | short | over | no_match
   linkedBy      String? // Finance person who linked it by hand; null when the reference rule matched it
   duplicateOfId String?
+  lockedAt      DateTime? // evidence retained from a confirmed payment when the invoice changes
   createdAt     DateTime
 
   @@index([orderNo])
@@ -292,4 +317,127 @@ model AppSetting {
 model Counter {
   name  String @id
   value Int
+}
+
+/// OrderFlow roles control access. The workflow defines the available business actions.
+model AccessRole {
+  id String @id
+  name String
+  nameKey String @unique
+  workflow String
+  areas String
+  revision Int @default(1)
+  members StaffBinding[]
+}
+
+/// A verified Cognito identity keeps its original group even when reassigned in OrderFlow.
+model StaffBinding {
+  staffId String @id
+  issuer  String
+  subject String
+  username String
+  name String
+  email String
+  role String
+  accessRole AccessRole @relation(fields: [role], references: [id], onDelete: Restrict)
+  cognitoGroup String?
+  active Boolean @default(true)
+  revision Int @default(1)
+  validFrom DateTime
+  sessions StaffSession[]
+
+  @@unique([issuer, subject])
+  @@index([role])
+}
+
+/// Only hashes of the browser cookie and OAuth state are persisted.
+model StaffSession {
+  digest String @id
+  staffId String
+  staff StaffBinding @relation(fields: [staffId], references: [staffId], onDelete: Cascade)
+  revision Int
+  expiresAt DateTime
+  lastSeen DateTime
+
+  @@index([expiresAt])
+  @@index([staffId])
+}
+
+model SignInAttempt {
+  digest String @id
+  nonce String
+  verifier String
+  returnPath String? // LONG TEXT
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+/// Bounded AI proposals, keyed by the role, source and reader revision.
+model AiReading {
+  id String @id
+  model String
+  revision String
+  createdAt DateTime
+  status String
+  requestId String?
+  inputTokens Int?
+  outputTokens Int?
+  proposals String? // LONG TEXT
+
+  @@index([createdAt])
+}
+
+/// Immutable reference imports. The release selects the active digest.
+model ReferenceSnapshot {
+  id String @id
+  importedAt DateTime
+  payload String // LONG TEXT
+}
+
+model ApprovedExport {
+  path String @id
+  digest String
+  fileKey String // LONG TEXT
+  sourceVersion String?
+  approvedBy String
+  approvedAt DateTime
+  snapshotId String
+  customerCard String? // LONG TEXT
+}
+
+model VendorOrder {
+  sprNo String @id
+  poNumber String @unique
+  status String
+  revision Int @default(1)
+  quantity Int
+  createdAt DateTime
+  reviewedBy String?
+  reviewedAt DateTime?
+  paymentDueDate String?
+  documentsDueAt DateTime?
+  purchaseJson String? // LONG TEXT
+
+  @@index([status])
+}
+
+model GoodsArrival {
+  id String @id
+  poNumber String
+  itemNo String
+  quantity Int
+  receivedAt DateTime
+  actorId String
+
+  @@index([poNumber, receivedAt])
+}
+
+/// Survives inbox removal so a delayed SES notification cannot recreate a document.
+/// The key and fingerprint are digests. Keep no attachment or email address here.
+model MailReceipt {
+  key         String @id
+  fingerprint String
+  documentId  String
+  recordedAt  DateTime
 }

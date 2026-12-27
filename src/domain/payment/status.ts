@@ -2,20 +2,21 @@
 // Who calls it: the payments service and page, the order status rules, and runDueJobs (vendor payment reminders).
 // To extend: "Paid" only ever comes from a Finance confirmation; never derive it from a proof or a match.
 import type { NavPurchaseOrder } from "../navision";
-import { businessDate, startOfBusinessDay, wholeDaysBetween } from "../time";
+import { businessDate, wholeDaysBetween } from "../time";
 
-export type PaymentStatus = "not_invoiced" | "awaiting" | "proof_received" | "paid";
+export type PaymentStatus = "not_invoiced" | "awaiting" | "proof_received" | "review_required" | "paid";
 
 export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
   not_invoiced: "No PI yet",
   awaiting: "Awaiting",
   proof_received: "Proof received",
+  review_required: "Finance review",
   paid: "Paid",
 };
 
 export type PaymentState = {
   status: PaymentStatus;
-  /** Whole days since the PI was issued (or, once paid, how many days the payment took). Null before a PI exists. */
+  /** Whole days since the PI was issued (or, once paid, how many days the payment took). Null before a PI exists or during reconciliation. */
   daysWaiting: number | null;
 };
 
@@ -24,6 +25,7 @@ export type PaymentFacts = {
   piIssuedAt: Date | null;
   /** Set only when a Finance person confirmed that the money arrived. */
   paymentConfirmedAt: Date | null;
+  paymentReviewEventId?: number | null;
   /** True when at least one proof of payment is attached to the order. */
   hasProof: boolean;
 };
@@ -34,6 +36,7 @@ export type PaymentFacts = {
  */
 export function derivePaymentState(facts: PaymentFacts, now: Date): PaymentState {
   if (!facts.piIssuedAt) return { status: "not_invoiced", daysWaiting: null };
+  if (facts.paymentReviewEventId) return { status: "review_required", daysWaiting: null };
   if (facts.paymentConfirmedAt) return { status: "paid", daysWaiting: wholeDaysBetween(facts.piIssuedAt, facts.paymentConfirmedAt) };
   return { status: facts.hasProof ? "proof_received" : "awaiting", daysWaiting: wholeDaysBetween(facts.piIssuedAt, now) };
 }
@@ -55,13 +58,13 @@ export type VendorPaymentDue = {
   daysUntilDue: number;
 };
 
-function daysUntil(dueDate: string, now: Date): number {
-  const today = startOfBusinessDay(businessDate(now));
-  return Math.round((startOfBusinessDay(dueDate).getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+function daysUntil(dueDate: string, now: Date, timeZone?: string): number {
+  const today = businessDate(now, timeZone);
+  return (Date.parse(dueDate) - Date.parse(today)) / 86_400_000;
 }
 
 /** Unpaid vendor POs that are overdue or fall due within the next `windowDays` days, soonest first. */
-export function vendorPaymentsDue(purchaseOrders: NavPurchaseOrder[], now: Date, windowDays = 7): VendorPaymentDue[] {
+export function vendorPaymentsDue(purchaseOrders: NavPurchaseOrder[], now: Date, windowDays = 7, timeZone?: string): VendorPaymentDue[] {
   return purchaseOrders
     .filter((order): order is NavPurchaseOrder & { paymentDueDate: string } => order.paid === false && order.paymentDueDate !== null)
     .map((order) => ({
@@ -70,7 +73,7 @@ export function vendorPaymentsDue(purchaseOrders: NavPurchaseOrder[], now: Date,
       currency: order.currency,
       amount: order.totalAmount,
       dueDate: order.paymentDueDate,
-      daysUntilDue: daysUntil(order.paymentDueDate, now),
+      daysUntilDue: daysUntil(order.paymentDueDate, now, timeZone),
     }))
     .filter((payment) => payment.daysUntilDue <= windowDays)
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.poNumber.localeCompare(b.poNumber));

@@ -1,0 +1,2 @@
+ALTER TABLE `Order` ADD COLUMN `paymentReviewEventId` INTEGER NULL;
+ALTER TABLE `PaymentProof` ADD COLUMN `lockedAt` DATETIME(3) NULL;

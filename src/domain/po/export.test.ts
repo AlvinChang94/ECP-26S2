@@ -101,6 +101,13 @@ describe("buildSalesOrderExport", () => {
     expect(result.file.customer).toEqual({ customerNo: null, name: "Kathmandu Digital Hub", newCustomerCardFile: "customerCards/kathmandu-digital-hub.json" });
   });
 
+  it("reuses the approved card without inventing a customer number while import is pending", () => {
+    const customer = { ...LANKA, name: "Kathmandu Digital Hub", customerNo: null };
+    const result = buildSalesOrderExport(input({ customer }));
+    if (!result.ok) throw new Error("expected a file");
+    expect(result.file.customer).toEqual({ customerNo: null, name: customer.name, newCustomerCardFile: "customerCards/kathmandu-digital-hub.json" });
+  });
+
   it.each([
     ["no PO number", {}, { poNumber: null }, /PO number is missing/],
     ["no customer", { customer: null }, {}, /Customer is not matched/],

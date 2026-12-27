@@ -51,6 +51,7 @@ export type ChecklistInput = {
   now: Date;
   /** A missing document raises an alert this many hours before the due date. */
   alertWindowHours: number;
+  timeZone?: string;
   /** Which documents this shipment needs. Default: all four. A local delivery needs fewer (see requiredDocumentsFor). */
   required?: RequiredDocumentKey[];
 };
@@ -93,7 +94,7 @@ export function buildChecklist(input: ChecklistInput): { items: ChecklistItem[];
         makeFlag({
           code: "DOCUMENT_OVERDUE",
           field: required.key,
-          reason: `${required.label} is still missing. It was due on ${formatDateTime(due)} (${describeTimeUntil(due, input.now)}).`,
+          reason: `${required.label} is still missing. It was due on ${formatDateTime(due, input.timeZone)} (${describeTimeUntil(due, input.now)}).`,
           values: [required.key, due.toISOString()],
         }),
       );
@@ -102,7 +103,7 @@ export function buildChecklist(input: ChecklistInput): { items: ChecklistItem[];
         makeFlag({
           code: "DOCUMENT_DUE_SOON",
           field: required.key,
-          reason: `${required.label} is still missing and is due on ${formatDateTime(due)} (${describeTimeUntil(due, input.now)}).`,
+          reason: `${required.label} is still missing and is due on ${formatDateTime(due, input.timeZone)} (${describeTimeUntil(due, input.now)}).`,
           values: [required.key, due.toISOString()],
         }),
       );
@@ -111,7 +112,7 @@ export function buildChecklist(input: ChecklistInput): { items: ChecklistItem[];
         makeFlag({
           code: "DOCUMENT_MISSING",
           field: required.key,
-          reason: `${required.label} is missing. It is due on ${formatDateTime(due)}.`,
+          reason: `${required.label} is missing. It is due on ${formatDateTime(due, input.timeZone)}.`,
           values: [required.key, due.toISOString()],
         }),
       );
@@ -286,6 +287,7 @@ export type ShipmentAssessmentInput = {
   dueAt: Date | null;
   now: Date;
   alertWindowHours: number;
+  timeZone?: string;
   required?: RequiredDocumentKey[];
   /**
    * A vendor's own item codes mapped to Spectra's item numbers (Navision "Vendor Item No."), so "AB1234X(EU" on a
@@ -318,6 +320,7 @@ export function assessShipment(input: ShipmentAssessmentInput): ShipmentAssessme
     dueAt: input.dueAt,
     now: input.now,
     alertWindowHours: input.alertWindowHours,
+    timeZone: input.timeZone,
     required: input.required,
   });
   return { rows: quantities.rows, checklist: checklist.items, flags: [...quantities.flags, ...checklist.flags] };

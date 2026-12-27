@@ -7,7 +7,9 @@ import { readMessages } from "@/app/_lib/forms";
 import { oneParam, toHighlights } from "@/app/_lib/highlights";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { FlagCard, SeverityBadge } from "@/components/FlagCard";
+import { NavisionReference } from "@/components/NavisionReference";
 import { Notices } from "@/components/Notices";
+import { RevisionChanges } from "@/components/po/RevisionChanges";
 import { PageHeader } from "@/components/PageHeader";
 import { PdfViewer } from "@/components/PdfViewer";
 import { FieldHistory } from "@/components/po/FieldHistory";
@@ -24,8 +26,8 @@ import { loadPoReview, type PoReview } from "@/services/poReview";
 import { addLineAction, removeLineAction, saveFieldsAction } from "../actions";
 
 const VERSION_STATUS_LABELS: Record<string, string> = {
-  draft: "Draft: not yet in Navision",
-  exported: "Exported to Navision",
+  draft: "Draft · awaiting approval",
+  exported: "Approved for Navision",
   superseded: "Replaced by a newer version",
   cancelled: "Cancelled",
   void: "Withdrawn",
@@ -36,7 +38,7 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
   const searchParams = await props.searchParams;
   const selectedField = oneParam(searchParams.field);
   const versionId = oneParam(searchParams.version) ?? undefined;
-  const persona = await requireArea("poReview");
+  const member = await requireArea("poReview");
   const deps = await getDeps();
 
   let review: PoReview;
@@ -48,7 +50,7 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
   }
   const { version, document, spec, values, po, flags, blocking } = review;
   // Only a sales team member working on the order's current draft gets edit forms.
-  const canEdit = review.canEdit && version.id === review.order.currentPoVersionId && actorOf(persona).role === "sales";
+  const canEdit = review.canEdit && version.id === review.order.currentPoVersionId && actorOf(member).role === "sales";
   const base = `/orders/${orderNo}/review${versionId ? `?version=${versionId}&` : "?"}`;
   const fieldHref = (key: string): string => `${base}field=${encodeURIComponent(key)}`;
   const flagsFor = (key: string): FlagWithDecision[] => flags.filter((flag) => flag.field === key);
@@ -100,9 +102,10 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
           </Link>
         ) : null}
       </PageHeader>
+      <NavisionReference deps={deps} />
       <Notices messages={readMessages(searchParams)} />
       {review.canEdit && !canEdit ? (
-        <div className="notice notice-info">You are viewing this PO as {persona.name}. Only a sales team member can change or approve it.</div>
+        <div className="notice notice-info">You are viewing this PO as {member.name}. Only a sales team member can change or approve it.</div>
       ) : null}
 
       <div className="split">
@@ -123,11 +126,11 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
             </div>
             {flags.length === 0 ? (
               <p className="muted" style={{ marginTop: 8 }}>
-                No differences found between this PO and Navision.
+                This PO matches the Navision reference data.
               </p>
             ) : null}
             {flags.map((flag) => (
-              <FlagCard key={flag.fingerprint} flag={flag}>
+              <FlagCard timeZone={deps.config.timeZone} key={flag.fingerprint} flag={flag}>
                 {hasPosition(flag.field) ? (
                   <div style={{ marginBottom: 6 }}>
                     <Link className="small" href={fieldHref(flag.field)} scroll={false}>
@@ -142,7 +145,7 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
                   suggestedShipDate={review.suggestedShipDate}
                   suggestedShipLeadDays={deps.config.suggestedShipLeadDays}
                   customerAddress={po.customerAddress}
-                  actorName={persona.name}
+                  actorName={member.name}
                 />
               </FlagCard>
             ))}
@@ -156,33 +159,7 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
               {previousDiff.identical ? (
                 <p className="muted">This version has the same details and lines as the one before it.</p>
               ) : (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>What</th>
-                      <th>Before</th>
-                      <th>Now</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {previousDiff.header.map((change) => (
-                      <tr key={change.label}>
-                        <td>{change.label}</td>
-                        <td>{change.before ?? "(empty)"}</td>
-                        <td>{change.after ?? "(empty)"}</td>
-                      </tr>
-                    ))}
-                    {previousDiff.lines.map((change, index) => (
-                      <tr key={`${change.partNo}-${index}`}>
-                        <td>
-                          <span className="mono">{change.partNo}</span> <span className="badge badge-neutral">{change.change}</span>
-                        </td>
-                        <td>{change.before ? `${change.before.quantity ?? "?"} at ${change.before.unitPrice ?? "?"}` : "(not on the order)"}</td>
-                        <td>{change.after ? `${change.after.quantity ?? "?"} at ${change.after.unitPrice ?? "?"}` : "(removed)"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <RevisionChanges diff={previousDiff} />
               )}
               <Link className="small" href={`/orders/${orderNo}/review?version=${previousVersion.id}`}>
                 Open revision {previousVersion.revision}
@@ -304,7 +281,7 @@ export default async function PoReviewPage(props: PageProps<"/orders/[orderNo]/r
 
           <div className="card">
             <h2>History of changes</h2>
-            <FieldHistory orderNo={orderNo} spec={spec} edits={review.edits} canEdit={canEdit} />
+            <FieldHistory timeZone={deps.config.timeZone} orderNo={orderNo} spec={spec} edits={review.edits} canEdit={canEdit} />
           </div>
         </div>
       </div>

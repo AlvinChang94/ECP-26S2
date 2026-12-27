@@ -6,7 +6,9 @@ import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam } from "@/app/_lib/highlights";
 import { requireArea } from "@/app/_lib/session";
+import { NavisionReference } from "@/components/NavisionReference";
 import { Notices } from "@/components/Notices";
+import { RevisionChanges } from "@/components/po/RevisionChanges";
 import { PageHeader } from "@/components/PageHeader";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
@@ -16,7 +18,7 @@ import { approveCancellationAction, approveExportAction } from "../actions";
 export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/preview">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requireArea("poReview");
+  const member = await requireArea("poReview");
   const deps = await getDeps();
 
   let preview: ExportPreview;
@@ -26,7 +28,7 @@ export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/pr
     if (error instanceof UserError) notFound();
     throw error;
   }
-  const isSales = persona.role === "sales";
+  const isSales = member.role === "sales";
   const cancelling = preview.mode === "cancellation";
 
   return (
@@ -35,16 +37,22 @@ export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/pr
         title={cancelling ? `Cancel ${orderNo}` : `Export preview: ${orderNo}, revision ${preview.revision}`}
         subtitle={
           cancelling
-            ? "Review what cancelling will do. Nothing happens until you confirm."
-            : "This is exactly what will be written for Navision. Nothing is written until you approve."
+            ? "Review the cancellation before confirming. Any cancellation file requires a manual handoff to Navision."
+            : "Approval saves these files in OrderFlow for manual handoff. Live posting to Navision is off."
         }
       >
         <Link className="btn btn-secondary" href={cancelling ? `/orders/${orderNo}` : `/orders/${orderNo}/review`}>
           Back
         </Link>
       </PageHeader>
+      <NavisionReference deps={deps} />
       <Notices messages={readMessages(searchParams)} />
 
+      {preview.paymentReviewRequired && (
+        <div className="notice notice-warning">
+          Finance confirmed payment on the earlier invoice. Approving this revision will pause packing and reminders until Finance checks the payment again.
+        </div>
+      )}
       {preview.problems.length > 0 ? (
         <div className="notice notice-error" data-testid="preview-problems">
           <strong>{cancelling ? "This order cannot be cancelled:" : "The export cannot be approved yet:"}</strong>
@@ -64,14 +72,14 @@ export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/pr
             {preview.files.length === 0 ? (
               <p className="muted">
                 {cancelling
-                  ? "This order was never exported, so nothing is written to Navision. Confirming closes the draft."
+                  ? "Confirming closes this draft without creating a cancellation file."
                   : "The file cannot be built until the blocking findings are dealt with."}
               </p>
             ) : null}
             {preview.files.map((file) => (
               <div key={file.path} style={{ marginBottom: 12 }}>
                 <div className="mono" style={{ marginBottom: 4 }} data-testid="preview-path">
-                  data/navision/{file.path}
+                  {file.path}
                 </div>
                 <pre className="file-preview" data-testid={`preview-${file.kind}`}>
                   {file.text}
@@ -133,33 +141,14 @@ export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/pr
                   Same details and lines as the previous revision.
                 </p>
               ) : (
-                <table className="table">
-                  <tbody>
-                    {preview.amendment.header.map((change) => (
-                      <tr key={change.label}>
-                        <td>{change.label}</td>
-                        <td>{change.before ?? "(empty)"}</td>
-                        <td>{change.after ?? "(empty)"}</td>
-                      </tr>
-                    ))}
-                    {preview.amendment.lines.map((change, index) => (
-                      <tr key={`${change.partNo}-${index}`}>
-                        <td>
-                          <span className="mono">{change.partNo}</span> <span className="badge badge-neutral">{change.change}</span>
-                        </td>
-                        <td>{change.before ? `${change.before.quantity ?? "?"} at ${change.before.unitPrice ?? "?"}` : "(not on the order)"}</td>
-                        <td>{change.after ? `${change.after.quantity ?? "?"} at ${change.after.unitPrice ?? "?"}` : "(removed)"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <RevisionChanges diff={preview.amendment} />
               )}
             </div>
           ) : null}
 
           <div className="card">
             <h2>{cancelling ? "Confirm the cancellation" : "Approval"}</h2>
-            {!isSales ? <div className="notice notice-info">Only a sales team member can approve. You are signed in as {persona.name}.</div> : null}
+            {!isSales ? <div className="notice notice-info">Only a sales team member can approve. You are signed in as {member.name}.</div> : null}
             <form action={cancelling ? approveCancellationAction : approveExportAction} className="stack">
               <input type="hidden" name="orderNo" value={orderNo} />
               <input type="hidden" name="previewHash" value={preview.previewHash} />
@@ -170,7 +159,7 @@ export default async function PreviewPage(props: PageProps<"/orders/[orderNo]/pr
                 </div>
               ) : null}
               <button className={cancelling ? "btn btn-danger" : "btn"} type="submit" disabled={!preview.ready || !isSales} data-testid="approve-button">
-                {cancelling ? `Confirm cancellation as ${persona.name}` : `Approve and export as ${persona.name}`}
+                {cancelling ? `Confirm cancellation as ${member.name}` : `Approve and export as ${member.name}`}
               </button>
             </form>
           </div>

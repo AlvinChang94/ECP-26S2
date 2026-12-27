@@ -1,6 +1,8 @@
 // What: integration tests for story 5: shipping documents join a shipment, quantities are compared, required documents are checked against the due date.
 // Who calls it: `npm test`.
 // To extend: PO-9101 to PO-9111 in data/golden/navision are the vendor POs of the golden shipment cases; their PDFs are in data/golden/files.
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Actor } from "@/domain/audit";
 import { UserError } from "@/services/errors";
@@ -100,13 +102,33 @@ describe("a shipping document joins a shipment", () => {
 });
 
 describe("quantity reconciliation", () => {
+  it("uses the PO vendor to resolve a shared code and flags ambiguity within that vendor", async () => {
+    const { deps, navisionDir } = workspace;
+    const file = path.join(navisionDir, "items.json");
+    const pack = JSON.parse(readFileSync(file, "utf8"));
+    const part = pack.items.find((row: { itemNo: string }) => row.itemNo === "PC-4402");
+    pack.items[0].vendorItemNo = part.vendorItemNo = "DOCK-01";
+    writeFileSync(file, JSON.stringify(pack));
+    const { documentId } = await takeIn("ship-receipt-short-invoice.pdf");
+    const shipmentNo = "SHP-0001";
+    await editShipmentDocument(deps, PETER, { shipmentNo, documentId, changes: [{ field: "lines[0].partNo", value: "DOCK-01" }] });
+    const matched = await getShipment(deps, shipmentNo);
+    expect(matched.rows).toMatchObject([{ partNo: "PC-4402", invoiced: 100, received: 95 }]);
+    expect(matched.flags.some(flag => flag.code === "INVOICE_PART_MISMATCH")).toBe(false);
+    pack.items[0].vendorId = part.vendorId;
+    writeFileSync(file, JSON.stringify(pack));
+    const ambiguous = await getShipment(deps, shipmentNo);
+    expect(ambiguous.flags.some(flag => flag.code === "INVOICE_PART_MISMATCH")).toBe(true);
+    expect(ambiguous.rows.find(row => row.partNo === "DOCK-01")?.invoiced).toBe(100);
+  });
+
   it("flags the deck's example: invoiced 100, packing list 100, received 95 in Navision", async () => {
     await takeInAll("ship-receipt-short", ["invoice", "packing-list", "awb", "permit"]);
     const view = await getShipment(workspace.deps, "SHP-0001");
     expect(view.rows).toEqual([{ partNo: "PC-4402", ordered: 100, invoiced: 100, packed: 100, received: 95, status: "variance", note: "5 units short" }]);
     expect(view.flags.map((flag) => [flag.code, flag.field, flag.severity])).toEqual([["QTY_VARIANCE", "PC-4402", "blocking"]]);
     expect(view.flags[0].reason).toBe("PC-4402: invoiced 100, packing list 100, received 95: 5 units short.");
-    expect(view.goodsReceipt?.grNo).toBe("GR-9101");
+    expect(view.goodsReceipt?.receiptNumbers).toEqual(["GR-9101"]);
     expect(view.status).toBe("needs_review");
 
     // What was found is written to the audit trail when each document was checked.
@@ -243,11 +265,15 @@ describe("due-date alerts", () => {
   });
 
   it("sends the alert to the person the shipment is assigned to", async () => {
-    await assignShipment(workspace.deps, PETER, { shipmentNo: "SHP-0001", staffId: "sam" });
+    const pathToStaff = path.join(workspace.deps.config.navisionDir, "staff.json");
+    const directory = JSON.parse(readFileSync(pathToStaff, "utf8"));
+    directory.staff.push({ id: "pat", role: "purchase", name: "Pat Lee", email: "pat@example.org" });
+    writeFileSync(pathToStaff, JSON.stringify(directory));
+    await assignShipment(workspace.deps, PETER, { shipmentNo: "SHP-0001", staffId: "pat" });
     workspace.clock.set(new Date("2026-12-14T00:00:00.000Z"));
     await runDueJobs(workspace.deps);
     const [alert] = await listOutbox(workspace.deps, { type: "document_due_alert" });
-    expect(alert.toName).toBe("Sam Tan");
+    expect(alert.toName).toBe("Pat Lee");
   });
 
   it("does not remind about a finding a person already recorded an outcome for, but overdue is a new finding", async () => {
@@ -272,6 +298,53 @@ describe("due-date alerts", () => {
 });
 
 describe("actions on the exception review page", () => {
+  it("refuses to give internal stock work to someone unable to act on it", async () => {
+    const { deps } = workspace;
+    await expect(trackShipment(deps, SAM, "PO-9101")).rejects.toThrow(/purchase team follows/);
+    expect(await deps.db.shipment.count()).toBe(0);
+    const { shipmentNo } = await trackShipment(deps, PETER, "PO-9101");
+    await expect(assignShipment(deps, PETER, { shipmentNo, staffId: "sam" })).rejects.toThrow(/purchase or sales team/);
+    expect((await getShipment(deps, shipmentNo)).shipment.assigneeName).toBeNull();
+    expect(await deps.db.outboxMessage.count({ where: { type: "task_assigned" } })).toBe(0);
+  });
+
+  it("rolls back the owner, notice and finding if the audit cannot be written", async () => {
+    const { deps } = workspace;
+    await takeInAll("ship-receipt-short", ["invoice", "packing-list", "awb", "permit"]);
+    const shipmentNo = "SHP-0001";
+    const { fingerprint } = (await getShipment(deps, shipmentNo)).flags[0];
+    await deps.db.$executeRawUnsafe("CREATE TRIGGER fail_review BEFORE INSERT ON AuditEvent WHEN NEW.entityType='shipment' BEGIN SELECT RAISE(ABORT, 'offline'); END");
+    await expect(assignShipment(deps, PETER, { shipmentNo, staffId: "peter" })).rejects.toThrow();
+    await expect(recordResolution(deps, PETER, { shipmentNo, fingerprint, reason: "Warehouse will follow up." })).rejects.toThrow();
+    const view = await getShipment(deps, shipmentNo);
+    expect(view.shipment.assigneeName).toBeNull();
+    expect(view.flags[0].decision).toBeNull();
+    expect(await deps.db.outboxMessage.count({ where: { type: "task_assigned" } })).toBe(0);
+  });
+
+  it("does not send a document request when its audit write fails", async () => {
+    const { deps } = workspace;
+    await takeInAll("ship-awb-missing", ["invoice", "packing-list", "permit"]);
+    let deliveries = 0;
+    deps.notifier.deliver = async () => { deliveries++; };
+    await deps.db.$executeRawUnsafe("CREATE TRIGGER fail_request BEFORE INSERT ON AuditEvent WHEN NEW.action='document_requested' BEGIN SELECT RAISE(ABORT, 'offline'); END");
+    await expect(requestDocument(deps, PETER, { shipmentNo: "SHP-0001", documentKey: "awb_bl" })).rejects.toThrow();
+    expect(deliveries).toBe(0);
+    expect(await deps.db.outboxMessage.count({ where: { type: "document_request" } })).toBe(0);
+  });
+
+  it("saves one decision when two people resolve the same discrepancy at once", async () => {
+    const { deps } = workspace;
+    await takeInAll("ship-receipt-short", ["invoice", "packing-list", "awb", "permit"]);
+    const shipmentNo = "SHP-0001";
+    const { fingerprint } = (await getShipment(deps, shipmentNo)).flags[0];
+    const results = await Promise.allSettled(["Peter", "Pat"].map(name =>
+      recordResolution(deps, { ...PETER, name }, { shipmentNo, fingerprint, reason: "Count rechecked by " + name })));
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(await deps.db.flagDecision.count({ where: { entityId: shipmentNo } })).toBe(1);
+    expect(await deps.db.auditEvent.count({ where: { action: "flag_resolution", entityId: shipmentNo } })).toBe(1);
+  });
+
   it("requests a missing document from the vendor through the Outbox and records who asked", async () => {
     await takeInAll("ship-awb-missing", ["invoice", "packing-list", "permit"]);
     await expect(requestDocument(workspace.deps, FARAH, { shipmentNo: "SHP-0001", documentKey: "awb_bl" })).rejects.toThrow(UserError);
@@ -289,14 +362,14 @@ describe("actions on the exception review page", () => {
     // An incoming shipment for Spectra's own stock (no customer order) is purchase work: Sam may look, not act.
     await expect(assignShipment(workspace.deps, SAM, { shipmentNo: "SHP-0001", staffId: "peter" })).rejects.toThrow(/the purchase team follows it up/);
     await expect(assignShipment(workspace.deps, PETER, { shipmentNo: "SHP-0001", staffId: "farah" })).rejects.toThrow(/purchase or sales team/);
-    await assignShipment(workspace.deps, PETER, { shipmentNo: "SHP-0001", staffId: "sam" });
+    await assignShipment(workspace.deps, PETER, { shipmentNo: "SHP-0001", staffId: "peter" });
 
-    expect((await getShipment(workspace.deps, "SHP-0001")).shipment.assigneeName).toBe("Sam Tan");
+    expect((await getShipment(workspace.deps, "SHP-0001")).shipment.assigneeName).toBe("Peter Goh");
     const [task] = await listOutbox(workspace.deps, { type: "task_assigned" });
-    expect(task.toName).toBe("Sam Tan");
+    expect(task.toName).toBe("Peter Goh");
     expect(task.body).toContain("5 units short");
     const event = await workspace.deps.db.auditEvent.findFirstOrThrow({ where: { action: "shipment_assigned" } });
-    expect(event).toMatchObject({ actorName: "Peter Goh", oldValue: null, newValue: "Sam Tan" });
+    expect(event).toMatchObject({ actorName: "Peter Goh", oldValue: null, newValue: "Peter Goh" });
   });
 
   it("records a resolution with reason, name and time; a changed quantity needs a new decision", async () => {

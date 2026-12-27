@@ -1,0 +1,1 @@
+ALTER TABLE "Order" ADD COLUMN "fulfilmentRevision" INTEGER NOT NULL DEFAULT 0;

@@ -32,7 +32,7 @@ export type {
 /**
  * `databaseUrl` is "file:C:/path/to/orderflow.db" (config.ts makes the path absolute) or "mysql://user:password@host:3306/orderflow".
  * `ssl` is true on Amazon RDS: the connection is encrypted and the server certificate is checked
- * (the RDS certificate bundle is added to Node's trusted list with NODE_EXTRA_CA_CERTS, see infra/ec2/setup.sh).
+ * (the RDS certificate bundle is added to Node's trusted list with NODE_EXTRA_CA_CERTS, see infra/ec2/install-assessment.sh).
  */
 export function createDb(databaseUrl: string, options: { ssl?: boolean } = {}): Db {
   if (databaseUrl.startsWith("mysql://")) {

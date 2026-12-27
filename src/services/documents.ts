@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { DocumentRow } from "@/adapters/db";
 import { DOCUMENT_SPECS, type DocumentType, type DocumentTypeSpec, type ExtractedField, isDocumentType } from "@/domain/documents";
 import { currentValues, type FieldEdit, type FieldValues } from "@/domain/fields";
-import { listFieldEdits } from "./audit";
+import { fieldEditsFor, listFieldEdits } from "./audit";
 import type { Deps } from "./deps";
 import { UserError } from "./errors";
 
@@ -53,9 +53,27 @@ export async function loadDocument(deps: Pick<Deps, "db">, documentId: string): 
 }
 
 export async function loadDocumentRow(deps: Pick<Deps, "db">, document: DocumentRow): Promise<LoadedDocument> {
+  return combineDocument(document, await listFieldEdits(deps, document.id));
+}
+
+export async function loadDocuments(deps: Pick<Deps, "db">, ids: string[]) {
+  if (!ids.length) return new Map<string, LoadedDocument>();
+  const [rows, edits] = await Promise.all([
+    deps.db.document.findMany({ where: { id: { in: ids } } }), fieldEditsFor(deps, ids),
+  ]);
+  return new Map(rows.map(row => [row.id, combineDocument(row, edits.get(row.id) ?? [])]));
+}
+
+export async function loadDocumentRows(deps: Pick<Deps, "db">, rows: DocumentRow[]) {
+  if (!rows.length) return [];
+  const edits = await fieldEditsFor(deps, rows.map(row => row.id));
+  return rows.map(row => combineDocument(row, edits.get(row.id) ?? []));
+}
+
+function combineDocument(document: DocumentRow, history: FieldEdit[]): LoadedDocument {
   const type = workingType(document);
   const fields = parseExtractedFields(document);
   // Edits made before the type was (re)confirmed belonged to a different reading of the document.
-  const edits = (await listFieldEdits(deps, document.id)).filter((edit) => edit.id > document.editsFromEventId);
+  const edits = history.filter((edit) => edit.id > document.editsFromEventId);
   return { document, type, spec: type ? DOCUMENT_SPECS[type] : null, fields, edits, values: currentValues(fields, edits) };
 }

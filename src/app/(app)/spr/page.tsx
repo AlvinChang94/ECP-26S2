@@ -3,6 +3,7 @@
 // To extend: the suggestion rule is suggestSprs() in src/domain/spr/suggestions.ts.
 import Link from "next/link";
 import { readMessages } from "@/app/_lib/forms";
+import { canReadSpr } from "@/domain/access";
 import { requireArea } from "@/app/_lib/session";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -16,21 +17,21 @@ import { addLeaveAction, removeLeaveAction, setAwayAction } from "./actions";
 
 export default async function SprListPage(props: PageProps<"/spr">) {
   const searchParams = await props.searchParams;
-  const persona = await requireArea("spr");
+  const member = await requireArea("spr");
   const deps = await getDeps();
-  const suggestions = await listSuggestedSprs(deps);
-  const sprs = await listSprs(deps);
+  const suggestions = member.role !== "product_manager" ? [] : await listSuggestedSprs(deps);
+  const sprs = (await listSprs(deps)).filter((spr) => canReadSpr(member, spr));
   const now = deps.clock.now();
-  const canRaise = persona.role === "product_manager";
+  const canRaise = member.role === "product_manager";
   // Navision's staff file plus the leave days the approver entered in the app.
   const directory = await staffDirectory(deps);
   const approver = directory.staff.find((member) => member.id === directory.approverId);
   const standIn = directory.staff.find((member) => member.id === directory.standInId);
   const away = await isApproverAway(deps);
-  const isTheApprover = approver !== undefined && persona.name === approver.name;
-  const today = businessDate(now);
+  const isTheApprover = approver !== undefined && member.id === approver.id;
+  const today = businessDate(now, deps.config.timeZone);
   const appLeave = await listApproverLeave(deps);
-  const leaveNow = approver ? leaveCovering(approver.id, directory.plannedLeave, now) : null;
+  const leaveNow = approver ? leaveCovering(approver.id, directory.plannedLeave, now, deps.config.timeZone) : null;
   // Every leave period that has not ended yet; "app" marks the ones the approver entered here (only those can be removed here).
   const upcomingLeave = approver
     ? directory.plannedLeave
@@ -160,7 +161,7 @@ export default async function SprListPage(props: PageProps<"/spr">) {
                 <td>{spr.status === "Submitted" ? spr.assignedTo : spr.decidedBy ?? ""}</td>
                 <td className="small">
                   {spr.status === "Submitted" && spr.submittedAt ? `waiting ${Math.floor(hoursBetween(spr.submittedAt, now))} hours` : null}
-                  {spr.decidedAt && spr.submittedAt ? `decided after ${Math.round(hoursBetween(spr.submittedAt, spr.decidedAt))} hours, ${formatDateTime(spr.decidedAt)}` : null}
+                  {spr.decidedAt && spr.submittedAt ? `decided after ${Math.round(hoursBetween(spr.submittedAt, spr.decidedAt))} hours, ${formatDateTime(spr.decidedAt, deps.config.timeZone)}` : null}
                   {spr.status === "Draft" ? "not submitted" : null}
                 </td>
               </tr>

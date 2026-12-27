@@ -5,19 +5,23 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { GetObjectCommand, HeadObjectCommand, NotFound, PutObjectCommand } from "@aws-sdk/client-s3";
 import { SendEmailCommand } from "@aws-sdk/client-sesv2";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "@/adapters/config";
-import { createExtractor } from "@/adapters/extractor";
+import { ACTIVE_SNAPSHOT } from "@/adapters/navision/storedGateway";
+import { listApprovedExports, readApprovedExport } from "@/services/approvedExports";
 import { S3FileStore, type S3Sender } from "@/adapters/s3FileStore";
 import { SesNotifier, type SesSender } from "@/adapters/sesNotifier";
-import { jobsSecretMatches } from "@/app/_lib/jobsAuth";
+import { syncEmailPolicy } from "@/adapters/emailPolicy";
+import { canReadSpr, documentScope } from "@/domain/access";
 import type { OutgoingMessage } from "@/domain/notifications";
 import { buildDeps, readClockOffsetMs } from "@/services/deps";
 import { confirmDocumentType, ingestDocument } from "@/services/intake";
 import { getOrderOverview } from "@/services/orderDashboard";
 import { sendDraft } from "@/services/outbox";
+import { draftPaymentReminder } from "@/services/payments";
+import { exportedOrder } from "../helpers/flows";
 import { getShipment, recordResolution } from "@/services/shipments";
-import { createWorkspace, FARAH, PETER, PROJECT_ROOT, readDataFile, type TestWorkspace } from "../helpers/workspace";
+import { createWorkspace, FARAH, PETER, PROJECT_ROOT, readDataFile, SAM, type TestWorkspace } from "../helpers/workspace";
 
 describe("AWS settings", () => {
   const load = (env: Record<string, string>) => loadConfig(env, PROJECT_ROOT);
@@ -27,7 +31,6 @@ describe("AWS settings", () => {
     expect(config.storage).toEqual({ backend: "local" });
     expect(config.notifier).toEqual({ kind: "outbox" });
     expect(config.databaseUrl.startsWith("file:")).toBe(true);
-    expect(config.jobsSecret).toBeNull();
   });
 
   it("reads the S3, SES and MySQL settings the server's .env contains", () => {
@@ -36,44 +39,18 @@ describe("AWS settings", () => {
       STORAGE_BACKEND: "s3",
       S3_BUCKET: "orderflow-docs",
       NOTIFIER: "ses",
-      SES_FROM_ADDRESS: "orderflow@team.example",
-      SES_TEST_RECIPIENT: "inbox@team.example",
       DATABASE_URL: "mysql://admin:p%40ss@db.example:3306/orderflow",
       DATABASE_SSL: "true",
-      JOBS_SECRET: "a-long-enough-shared-secret",
     });
     expect(config.storage).toEqual({ backend: "s3", bucket: "orderflow-docs", region: "ap-southeast-1" });
-    expect(config.notifier).toEqual({ kind: "ses", region: "ap-southeast-1", fromAddress: "orderflow@team.example", testRecipient: "inbox@team.example" });
+    expect(config.notifier).toEqual({ kind: "ses", region: "ap-southeast-1" });
     expect(config.databaseUrl).toBe("mysql://admin:p%40ss@db.example:3306/orderflow");
     expect(config.databaseSsl).toBe(true);
-    expect(config.jobsSecret).toBe("a-long-enough-shared-secret");
-  });
-
-  it("enables Textract only with S3-backed PDF storage", () => {
-    const config = load({ EXTRACTOR: "textract", STORAGE_BACKEND: "s3", S3_BUCKET: "orderflow-docs" });
-    expect(config.extractor).toBe("textract");
-    expect(config.storage).toEqual({ backend: "s3", bucket: "orderflow-docs", region: "ap-southeast-1" });
-    expect(createExtractor(config).name).toContain("Amazon Textract");
-  });
-
-  it("reads scanned PDFs with Textract on AWS (PDFs in S3) and never on a laptop, unless told otherwise", () => {
-    const aws = load({ STORAGE_BACKEND: "s3", S3_BUCKET: "orderflow-docs" });
-    expect(aws.scanReader).toBe("textract");
-    expect(createExtractor(aws).name).toContain("Amazon Textract");
-    expect(createExtractor(aws).name).toContain("for scanned PDFs");
-    const laptop = load({});
-    expect(laptop.scanReader).toBe("none");
-    expect(createExtractor(laptop).name).not.toContain("Textract");
-    expect(load({ STORAGE_BACKEND: "s3", S3_BUCKET: "orderflow-docs", SCAN_READER: "none" }).scanReader).toBe("none");
   });
 
   it.each([
     ["S3 without a bucket", { STORAGE_BACKEND: "s3" }, /S3_BUCKET/],
-    ["SES without a sender", { NOTIFIER: "ses" }, /SES_FROM_ADDRESS/],
-    ["Textract without S3-backed storage", { EXTRACTOR: "textract" }, /STORAGE_BACKEND=s3/],
-    ["Textract for scans without S3-backed storage", { SCAN_READER: "textract" }, /SCAN_READER=textract needs/],
     ["a database URL that is neither SQLite nor MySQL", { DATABASE_URL: "postgres://x@y/z" }, /file:.*mysql:\/\//],
-    ["a jobs secret that is too short", { JOBS_SECRET: "short" }, /JOBS_SECRET/],
   ])("refuses %s with a clear message", (_name, env, message) => {
     expect(() => load(env)).toThrow(message);
   });
@@ -117,6 +94,28 @@ describe("S3FileStore", () => {
     expect(new TextDecoder().decode(await store.get("documents/abc.pdf"))).toBe("%PDF-1.7 sample");
   });
 
+  it("reuses the existing version on a duplicate only after verifying integrity", async () => {
+    const bytes = Buffer.from("%PDF-test");
+    const send = vi.fn()
+      .mockRejectedValueOnce({ $metadata: { httpStatusCode: 409 } })
+      .mockResolvedValueOnce({ VersionId: "first" })
+      .mockRejectedValueOnce({ $metadata: { httpStatusCode: 412 } })
+      .mockResolvedValueOnce({ VersionId: "first" })
+      .mockResolvedValueOnce({ Body: { transformToByteArray: async () => bytes } });
+    const store = new S3FileStore("docs", "ap-southeast-1", { send } as unknown as S3Sender, "assessment/");
+    expect(await store.put("documents/test.pdf", bytes)).toBe("first");
+    const input = send.mock.calls[0][0].input;
+    expect(input).toMatchObject({ Key: "assessment/documents/test.pdf", IfNoneMatch: "*", ChecksumSHA256: expect.any(String) });
+    expect(await store.put("documents/test.pdf", bytes)).toBe("first");
+    expect(send.mock.calls[4][0].input.VersionId).toBe("first");
+    send.mockRejectedValueOnce({ $metadata: { httpStatusCode: 412 } }).mockResolvedValueOnce({ VersionId: "first", ChecksumSHA256: input.ChecksumSHA256 });
+    expect(await store.put("documents/test.pdf", bytes)).toBe("first");
+    send.mockRejectedValueOnce({ $metadata: { httpStatusCode: 412 } }).mockResolvedValueOnce({ VersionId: "other", ChecksumSHA256: "invalid" });
+    await expect(store.put("documents/test.pdf", bytes)).rejects.toThrow(/does not match/);
+    send.mockResolvedValueOnce({ VersionId: "null" });
+    await expect(store.put("documents/test.pdf", bytes)).rejects.toThrow(/versioning/);
+  });
+
   it.each(["../secret.pdf", "/documents/a.pdf", "documents/../../a.pdf", "documents\\a.pdf", ""])("refuses the key %j", async (key) => {
     const store = new S3FileStore("orderflow-docs", "ap-southeast-1", fakeS3().sender);
     await expect(store.put(key, new Uint8Array([1]))).rejects.toThrow(/valid file key/);
@@ -158,8 +157,11 @@ describe("SesNotifier", () => {
     ...changes,
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     workspace = createWorkspace();
+    const { db } = workspace.deps;
+    await syncEmailPolicy(db, { sender: "orderflow@example.org", inbox: "team-inbox@example.org" });
+    await db.appSetting.update({ where: { key: "email.recipient" }, data: { value: "team-inbox@example.org" } });
     sent = [];
     failNext = false;
   });
@@ -167,8 +169,7 @@ describe("SesNotifier", () => {
     await workspace.cleanup();
   });
 
-  const notifier = (testRecipient: string | null = "team-inbox@example.org") =>
-    new SesNotifier(workspace.deps.db, workspace.clock, { region: "ap-southeast-1", fromAddress: "orderflow@example.org", testRecipient }, fakeSes);
+  const notifier = () => new SesNotifier(workspace.deps.db, workspace.clock, "ap-southeast-1", fakeSes);
 
   it("writes the Outbox row and emails it; with a test recipient, the real recipient is named at the top", async () => {
     const { id } = await notifier().send(message());
@@ -185,10 +186,11 @@ describe("SesNotifier", () => {
     expect(row.deliveryError).toBeNull();
   });
 
-  it("sends to the real recipient when no test recipient is set", async () => {
-    await notifier(null).send(message());
-    expect(sent[0].to).toEqual(["janet@spectra.example"]);
-    expect(sent[0].subject).toBe("SPR-0007: approval needed for 10 x UPS-650");
+  it.each(["email.recipient", "email.sender", "email.approved.inbox"])("holds mail for review if %s is missing", async key => {
+    await workspace.deps.db.appSetting.delete({ where: { key } });
+    const { id } = await notifier().send(message());
+    expect(sent).toHaveLength(0);
+    expect(await workspace.deps.db.outboxMessage.findUnique({ where: { id } })).toMatchObject({ dispatchState: "review" });
   });
 
   it("never emails the same reminder twice (the Outbox dedupe key still applies)", async () => {
@@ -200,7 +202,8 @@ describe("SesNotifier", () => {
 
   it("keeps a draft in the Outbox until Finance sends it, then emails the reviewed text", async () => {
     const ses = notifier();
-    const { id } = await ses.send(message({ type: "customer_payment_reminder", status: "draft", toName: "Lanka Tech", toAddress: "ap@lanka.example", subject: "Payment reminder", body: "Draft text" }));
+    const orderNo = await exportedOrder(workspace.deps);
+    const id = (await draftPaymentReminder({ ...workspace.deps, notifier: ses }, FARAH, orderNo))!;
     expect(sent).toHaveLength(0);
     await sendDraft({ ...workspace.deps, notifier: ses }, FARAH, id, { subject: "Payment reminder for PI-1001", body: "Reviewed text" });
     expect(sent).toHaveLength(1);
@@ -214,26 +217,15 @@ describe("SesNotifier", () => {
     const row = await workspace.deps.db.outboxMessage.findUniqueOrThrow({ where: { id } });
     expect(row.status).toBe("sent");
     expect(row.deliveredAt).toBeNull();
-    expect(row.deliveryError).toBe("SES could not send it: MessageRejected: Email address is not verified.");
+    expect(row.deliveryError).toBe("SES could not send it. Review delivery before retrying.");
   });
 
-  it("does not try to email something that is not an email address", async () => {
-    const { id } = await notifier(null).send(message({ toAddress: "(no email address on the customer card)" }));
+  it("blocks an invalid destination even if the stored setting was edited manually", async () => {
+    await workspace.deps.db.appSetting.update({ where: { key: "email.recipient" }, data: { value: "invalid" } });
+    const { id } = await notifier().send(message());
     expect(sent).toHaveLength(0);
     const row = await workspace.deps.db.outboxMessage.findUniqueOrThrow({ where: { id } });
-    expect(row.deliveryError).toContain("is not an email address");
-  });
-});
-
-describe("the jobs endpoint's secret", () => {
-  it.each([
-    ["the right secret", "a-long-enough-shared-secret", "a-long-enough-shared-secret", true],
-    ["a wrong secret", "a-long-enough-shared-secret", "a-long-enough-shared-secreT", false],
-    ["no secret sent", "a-long-enough-shared-secret", null, false],
-    ["no secret configured (endpoint switched off)", null, "anything", false],
-    ["nothing at all", null, null, false],
-  ])("%s", (_name, configured, provided, expected) => {
-    expect(jobsSecretMatches(configured, provided)).toBe(expected);
+    expect(row.deliveryError).toContain("blocked");
   });
 });
 
@@ -243,18 +235,25 @@ describe("the MySQL schema for Amazon RDS", () => {
   });
 });
 
-it("keeps a shipment resolution, linked PDF and order status when server setup runs again", async () => {
+it("keeps staff-approved files, shipment resolution and order status across local server setup", async () => {
   const workspace = createWorkspace({ navision: "demo" });
   const env = {
     RUST_LOG: "info", // Enable migration-engine diagnostics even if the parent process uses a quieter log level.
     DATA_PACK: "synthetic",
+    // Use the staff intake and approval rules. No network sign-in is needed to replay the history.
+    AUTH_MODE: "cognito",
+    AWS_REGION: "ap-southeast-1",
+    COGNITO_POOL_ID: "ap-southeast-1_fixture",
+    COGNITO_CLIENT_ID: "localtest",
+    COGNITO_DOMAIN: "https://localtest.auth.ap-southeast-1.amazoncognito.com",
+    APP_BASE_URL: "http://localhost:3230",
+    APPROVAL_LINK_SECRET: "temporary-test-only-signing-secret",
     DATABASE_URL: `file:${path.join(workspace.dir, "server.db")}`,
     NAVISION_DIR: workspace.navisionDir,
     INBOX_DIR: workspace.deps.config.inboxDir,
     STORAGE_DIR: workspace.deps.config.storageDir,
     STORAGE_BACKEND: "local",
     NOTIFIER: "outbox",
-    EXTRACTOR: "default",
   };
   const config = loadConfig(env, PROJECT_ROOT);
   const initialize = () => execFileSync(process.execPath, ["--import", "tsx", "scripts/seed.ts", "--initialize"], {
@@ -266,6 +265,24 @@ it("keeps a shipment resolution, linked PDF and order status when server setup r
   const replacementDeps = buildDeps(config, workspace.clock);
   try {
     expect(initialize()).toContain("Demo history loaded");
+    const { db } = deps;
+    const snapshot = await db.appSetting.findUniqueOrThrow({ where: { key: ACTIVE_SNAPSHOT } });
+    const approvals = await db.approvedExport.findMany({ orderBy: { path: "asc" } });
+    expect(approvals).toHaveLength(12);
+    expect(approvals.every(file => file.snapshotId === snapshot.value)).toBe(true);
+    const cancelled = await listApprovedExports(deps, SAM, "ORD-1041");
+    expect(cancelled.map(item => item.kind)).toEqual(["cancellation", "sales_order"]);
+    expect(await listApprovedExports(deps, SAM, "ORD-1039")).toEqual([]);
+    expect(await readApprovedExport(deps, FARAH, "ORD-1041", cancelled[0].file)).toBeNull();
+    expect(await readApprovedExport(deps, SAM, "ORD-1042", cancelled[0].file)).toBeNull();
+    expect(await db.auditEvent.count({ where: { action: "spr_approved", actorId: "janet" } })).toBe(2);
+    expect(await db.document.count({ where: { fileName: "invoice-ord-1038.pdf", intakeRole: "purchase", confirmedType: "vendor_invoice" } })).toBe(1);
+    const requests = await db.spr.findMany();
+    expect(requests.filter(row => canReadSpr({ role: "product_manager", id: "priya" }, row))).toHaveLength(5);
+    expect(requests.filter(row => canReadSpr({ role: "product_manager", id: "another" }, row))).toEqual([]);
+    const permit = { fileName: "permit-po-8341.pdf", confirmedType: null };
+    expect(await db.document.count({ where: { ...permit, ...documentScope("purchase") } })).toBe(1);
+    expect(await db.document.count({ where: { ...permit, ...documentScope("sales") } })).toBe(0);
     expect((await getOrderOverview(deps, "ORD-1042")).result.status).toBe("blocked");
 
     const shipment = await getShipment(deps, "SHP-0004");
@@ -281,6 +298,13 @@ it("keeps a shipment resolution, linked PDF and order status when server setup r
     await deps.db.$disconnect();
 
     expect(initialize()).toContain("Demo already initialized");
+    expect(await replacementDeps.db.approvedExport.findMany({ orderBy: { path: "asc" } })).toEqual(approvals);
+    const versions = await replacementDeps.db.poVersion.findMany({ where: { exportPath: { not: null } } });
+    expect(versions).toHaveLength(approvals.length);
+    for (const version of versions) {
+      const file = await readApprovedExport(replacementDeps, SAM, version.orderNo, path.basename(version.exportPath!));
+      expect(file && Buffer.from(file.bytes).toString("utf8")).toEqual(version.exportJson);
+    }
     const persisted = await getShipment(replacementDeps, "SHP-0004");
     expect(persisted.flags.find((flag) => flag.code === "QTY_VARIANCE")?.decision?.reason).toBe(reason);
     expect(persisted.checklist.find((item) => item.key === "awb_bl")?.status).toBe("present");

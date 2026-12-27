@@ -11,7 +11,7 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
   return <span className={`badge badge-${severity}`}>{SEVERITY_LABELS[severity]}</span>;
 }
 
-export function FlagCard({ flag, children }: { flag: FlagWithDecision; children?: ReactNode }) {
+export function FlagCard({ timeZone, flag, children }: { timeZone: string; flag: FlagWithDecision; children?: ReactNode }) {
   const decided = flag.decision !== null;
   return (
     <div className={decided ? "flag flag-decided" : `flag flag-${flag.severity}`} data-testid={`flag-${flag.code}`} data-decided={decided}>
@@ -23,7 +23,7 @@ export function FlagCard({ flag, children }: { flag: FlagWithDecision; children?
       <div style={{ marginTop: 4 }}>{flag.reason}</div>
       {flag.decision ? (
         <div className="muted small" style={{ marginTop: 4 }}>
-          {flag.decision.kind === "override" ? "Accepted" : "Resolved"} by {flag.decision.byName} on {formatDateTime(flag.decision.at)}. Reason: {flag.decision.reason}
+          {flag.decision.kind === "override" ? "Accepted" : "Resolved"} by {flag.decision.byName} on {formatDateTime(flag.decision.at, timeZone)}. Reason: {flag.decision.reason}
         </div>
       ) : null}
       {children ? <div style={{ marginTop: 8 }}>{children}</div> : null}

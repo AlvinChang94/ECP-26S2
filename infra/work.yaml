@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: OrderFlow document work and short-lived reminder ticks.
+Parameters:
+  RetainOldSchedule:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+Conditions:
+  KeepSchedule: !Equals [!Ref RetainOldSchedule, "true"]
+Resources:
+  DeadLetters:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  Documents:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 604800
+      VisibilityTimeout: 150
+      SqsManagedSseEnabled: true
+      RedrivePolicy: { deadLetterTargetArn: !GetAtt DeadLetters.Arn, maxReceiveCount: 4 }
+  Ticks:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 600
+      VisibilityTimeout: 120
+      SqsManagedSseEnabled: true
+      RedrivePolicy: { deadLetterTargetArn: !GetAtt DeadLetters.Arn, maxReceiveCount: 3 }
+  # Keep existing resources for rollback. New stacks only use the controller.
+  TickRole:
+    Condition: KeepSchedule
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/default"
+      Policies:
+        - PolicyName: SendDueJobTick
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt Ticks.Arn
+  DueSchedule:
+    Condition: KeepSchedule
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      State: DISABLED
+      FlexibleTimeWindow: { Mode: "OFF" }
+      ScheduleExpression: rate(5 minutes)
+      Target:
+        Arn: !GetAtt Ticks.Arn
+        RoleArn: !GetAtt TickRole.Arn
+        Input: '{"kind":"due"}'
+        RetryPolicy: { MaximumEventAgeInSeconds: 240, MaximumRetryAttempts: 2 }
+  FailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Inspect OrderFlow failed document and reminder jobs.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt DeadLetters.QueueName }]
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      Statistic: Maximum
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+Outputs:
+  QueueUrl:
+    Value: !Ref Documents
+  QueueArn:
+    Value: !GetAtt Documents.Arn
+  TickUrl:
+    Value: !Ref Ticks
+  TickArn:
+    Value: !GetAtt Ticks.Arn
+  FailedUrl:
+    Value: !Ref DeadLetters
+  Schedule:
+    Condition: KeepSchedule
+    Value: !Ref DueSchedule

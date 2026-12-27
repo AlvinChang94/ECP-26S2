@@ -8,6 +8,7 @@ import { readPdfText } from "@/adapters/extractor/pdfText";
 import { renderProformaInvoice } from "@/adapters/pdf/proformaInvoicePdf";
 import { parseSalesOrderExport } from "@/domain/po/exportFile";
 import { listOrderTimeline } from "@/services/audit";
+import { confirmPaid, getPaymentDetail } from "@/services/payments";
 import { getFulfilment, recordDelivery } from "@/services/fulfilment";
 import { acceptSuggestion, addLine, editField, listAliases, overrideFlag, proposeCustomerCard, removeAlias, undoField, withdrawOverride } from "@/services/poEdit";
 import { approveAndExport, approveCancellation, buildCancellationPreview, buildExportPreview, exportedOrderFile } from "@/services/poExport";
@@ -257,6 +258,31 @@ describe("the proforma invoice", () => {
 });
 
 describe("amend, cancel and partial fulfilment", () => {
+  it("leaves the paid invoice untouched while editing a draft and after approving only a new date", async () => {
+    const { deps } = workspace;
+    const orderNo = await exportedOrder(deps, "seed/po-ord-1032-dubai-dist.pdf");
+    await confirmPaid(deps, FARAH, { orderNo, reason: "Bank statement" });
+    const original = (await getPaymentDetail(deps, orderNo)).order;
+    await captureCustomerPo(deps, "inbox/po-dubai-dist-dd-7802-amendment-1.pdf");
+    const edit = (field: string, value: string | null) => editField(deps, SAM, { orderNo, field, value });
+    await edit("currency", "SGD");
+    await edit("customerName", "Different customer");
+    expect((await getPaymentDetail(deps, orderNo)).order).toMatchObject({
+      customerName: original.customerName, currency: original.currency, paymentConfirmedAt: original.paymentConfirmedAt,
+    });
+    await edit("currency", original.currency);
+    await edit("customerName", original.customerName);
+    await edit("lines[0].quantity", "40");
+    await edit("lines[2].removed", "true");
+    await setShipDate(deps, orderNo, "2026-11-28");
+    const preview = await buildExportPreview(deps, orderNo);
+    expect(preview.problems).toEqual([]);
+    expect(preview.paymentReviewRequired).toBe(false);
+    await approveExport(deps, orderNo);
+    expect(await getPaymentDetail(deps, orderNo)).toMatchObject({ state: { status: "paid" },
+      order: { promisedShipDate: "2026-11-28", paymentConfirmedAt: original.paymentConfirmedAt, paymentReviewEventId: null } });
+  });
+
   it("exports an amended PO as revision 2 and retires revision 1", async () => {
     const orderNo = await exportedOrder(workspace.deps, "seed/po-ord-1032-dubai-dist.pdf");
     const amendment = await captureCustomerPo(workspace.deps, "inbox/po-dubai-dist-dd-7802-amendment-1.pdf");

@@ -1,13 +1,13 @@
 // What: end-to-end tests for story 1 (capture and check a customer PO): one happy path and one failure path.
 // Who calls it: `npm run test:e2e`.
-// To extend: use an Inbox file no other test imports; the list of files and what each is for is in data/inbox/manifest.json.
+// To extend: use an Inbox file no other test uploads; the list of files and what each is for is in data/inbox/manifest.json.
 import { expect, test } from "@playwright/test";
-import { importFromInbox, signInAs, waitForPdf } from "./helpers";
+import { uploadPdf, signInAs, waitForPdf } from "./helpers";
 
 test.describe("Story 1: capture and check a customer PO", () => {
   test("happy path: a PO from the Inbox is read, its fields are highlighted on the PDF and checked against Navision", async ({ page }) => {
     await signInAs(page, "sam");
-    await importFromInbox(page, "po-colombo-pc-house-cp-1140.pdf");
+    await uploadPdf(page, "po-colombo-pc-house-cp-1140.pdf");
 
     // The type is only a proposal until a person confirms it.
     await expect(page.getByText(/Customer PO · detected/)).toBeVisible();
@@ -29,7 +29,7 @@ test.describe("Story 1: capture and check a customer PO", () => {
 
   test("failure path: a document of an unknown type is never routed until a person chooses its type", async ({ page }) => {
     await signInAs(page, "sam");
-    await importFromInbox(page, "notice-office-closure.pdf");
+    await uploadPdf(page, "notice-office-closure.pdf");
 
     await expect(page.getByText("Type not recognised · choose it")).toBeVisible();
     // Nothing is pre-selected, so "Confirm type" cannot go through and the document stays where it is.

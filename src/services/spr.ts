@@ -1,29 +1,60 @@
+import { sprSchedule } from "@/domain/operations";
 // story 3: Create an SPR from a part number, send it for approval by a signed link, remind, hand over to the stand-in, record the decision, one appeal.
 // called by the SPR pages and actions, the public approval page, runDueJobs (reminders), the seed and the KPI replay.
 // To do: the rules (states, schedule, who decides) are in src/domain/spr. This file stores things and sends messages.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { SprRow } from "@/adapters/db";
-import type { Actor } from "@/domain/audit";
+import { enqueue } from "@/adapters/notifier";
+import { type Actor, SYSTEM_ACTOR } from "@/domain/audit";
 import { sha256OfText } from "@/domain/hash";
 import { formatMoney, parseQuantity, toMoney } from "@/domain/money";
 import type { NavItem, NavVendor, StaffDirectory, StaffMember } from "@/domain/navision";
-import { buildSprApprovalRequest, buildSprDecision, buildSprEscalation, buildSprLapsed, buildSprReminder, type SprMessageData } from "@/domain/notifications";
+import { type OutgoingMessage, buildSprApprovalRequest, buildSprDecision, buildSprEscalation, buildSprLapsed, buildSprReminder, type SprMessageData } from "@/domain/notifications";
 import { toCustomerPo } from "@/domain/po/types";
 import { createApprovalToken, verifyApprovalToken } from "@/domain/spr/approvalLink";
 import { chooseAssignee, nextSprStatus, planReminders, type ReminderStep, type SprStatus, validateAppealReason, validateSprDraft } from "@/domain/spr/stateMachine";
-import { validateLeavePeriod } from "@/domain/spr/leave";
+import { APPROVER_LEAVE_SETTING, APPROVER_AWAY_SETTING, validateLeavePeriod } from "@/domain/spr/leave";
 import { type DemandLine, type SprSuggestion, suggestSprs } from "@/domain/spr/suggestions";
 import { addHours, businessDate, formatDate, formatDateTime, hoursBetween } from "@/domain/time";
 import { recordAudit } from "./audit";
 import { nextReference } from "./counters";
 import type { Deps } from "./deps";
-import { loadDocument } from "./documents";
+import { loadDocument, loadDocuments } from "./documents";
 import { requireThat, UserError } from "./errors";
-import { getFulfilment } from "./fulfilment";
+import { loadOrderSupply } from "./fulfilment";
 
-/** part of a scheduled job SPR handlers need full type is in jobs.ts). */
+type SprStore = Pick<Deps["db"], "spr" | "approvalToken" | "scheduledJob" | "auditEvent" | "appSetting" | "outboxMessage">;
+type SprWork = Pick<Deps, "clock" | "config" | "navision"> & {
+  db: SprStore;
+  notify: (message: OutgoingMessage) => Promise<void>;
+};
 type SprJob = { entityId: string; payloadJson: string };
+
+/** Outbox rows are durable before any call to SES. The worker retries pending delivery. */
+async function writeSpr<T>(deps: Deps, work: (tx: SprWork) => Promise<T>): Promise<T> {
+  const { result, notices } = await deps.db.$transaction(async db => {
+    const notices: number[] = [];
+    const result = await work({ db, clock: deps.clock, config: deps.config, navision: deps.navision,
+      async notify(message) {
+        const notice = await enqueue(db, deps.clock, message);
+        if (!notice.duplicate) notices.push(notice.id);
+      },
+    });
+    return { result, notices };
+  });
+  for (const id of notices) await deps.notifier.deliver(id);
+  return result;
+}
+
+/** Serialize resends and reminders with decisions. Acquire the SPR row before
+ * touching jobs or tokens, just as decideSpr does, including on MySQL. */
+export async function whileWaiting<T>(deps: Deps, sprNo: string, work: (tx: SprWork) => Promise<T>) {
+  return writeSpr(deps, async tx => {
+    await tx.db.spr.updateMany({ where: { sprNo, status: "Submitted" }, data: { status: "Submitted" } });
+    return work(tx);
+  });
+}
 
 // pre-fill from Navision
 
@@ -65,32 +96,40 @@ export function parseEvidence(spr: Pick<SprRow, "evidenceJson">): SprEvidence | 
 /** Every open order line that still needs units: Navision's own open orders + orders captured in OrderFlow. */
 async function gatherDemand(deps: Pick<Deps, "db" | "navision">): Promise<DemandLine[]> {
   const demand: DemandLine[] = [];
-  const orders = await deps.db.order.findMany({ where: { status: "open" }, orderBy: { orderNo: "asc" } });
+  const orders = await deps.db.order.findMany({ where: { status: "open" }, orderBy: { orderNo: "asc" },
+    select: { orderNo: true, poNumber: true, customerName: true, currentPoVersionId: true, piDocumentId: true, piIssuedAt: true, exportedAt: true } });
   const capturedPoNumbers = new Set(orders.map((order) => order.poNumber).filter((poNumber): poNumber is string => poNumber !== null));
 
   for (const open of await deps.navision.listOpenOrders()) {
-    //list the order, once Navision has imported 1 export.
+    // Do not count an order twice when it appears in a later reference snapshot.
     if (capturedPoNumbers.has(open.poNumber)) continue;
     for (const line of open.lines) {
       demand.push({ partNo: line.itemNo, quantity: line.quantity - line.shippedQty, orderRef: open.orderNo, customerName: open.customerName });
     }
   }
 
-  for (const order of orders) {
-    const customerName = order.customerName ?? "customer not read";
-    const fulfilment = await getFulfilment(deps, order.orderNo);
-    if (fulfilment) {
-      for (const line of fulfilment.lines) demand.push({ partNo: line.itemNo, quantity: line.remaining, orderRef: order.orderNo, customerName });
-      continue;
-    }
-    // Still a draft: count the lines whose part number is a Navision item.
-    const version = order.currentPoVersionId ? await deps.db.poVersion.findUnique({ where: { id: order.currentPoVersionId } }) : null;
-    if (!version || version.kind === "cancellation" || version.status !== "draft") continue;
-    const po = toCustomerPo((await loadDocument(deps, version.documentId)).values);
-    for (const line of po.lines) {
-      const quantity = parseQuantity(line.quantity);
-      if (line.removed || !line.partNo || quantity === null) continue;
-      if (await deps.navision.getItem(line.partNo)) demand.push({ partNo: line.partNo, quantity, orderRef: order.orderNo, customerName });
+  if (orders.length) {
+    const { versions, fulfilment } = await loadOrderSupply(deps, orders);
+    const drafts = versions.filter(v => v.kind !== "cancellation" && v.status === "draft" && !fulfilment.has(v.orderNo));
+    const documents = await loadDocuments(deps, drafts.map(v => v.documentId));
+    const byVersion = new Map(drafts.map(v => [v.id, documents.get(v.documentId)]));
+    const items = new Map<string, NavItem | null>();
+    for (const order of orders) {
+      const customerName = order.customerName ?? "customer not read";
+      const approved = fulfilment.get(order.orderNo);
+      if (approved) {
+        for (const line of approved.lines) demand.push({ partNo: line.itemNo, quantity: line.remaining, orderRef: order.orderNo, customerName });
+        continue;
+      }
+      const draft = order.currentPoVersionId && byVersion.get(order.currentPoVersionId);
+      if (!draft) continue;
+      for (const line of toCustomerPo(draft.values).lines) {
+        const quantity = parseQuantity(line.quantity);
+        if (line.removed || !line.partNo || quantity === null) continue;
+        if (!items.has(line.partNo)) items.set(line.partNo, await deps.navision.getItem(line.partNo));
+        const item = items.get(line.partNo);
+        if (item) demand.push({ partNo: item.itemNo, quantity, orderRef: order.orderNo, customerName });
+      }
     }
   }
   return demand.filter((line) => line.quantity > 0);
@@ -104,16 +143,13 @@ export async function listSuggestedSprs(deps: Pick<Deps, "db" | "navision">): Pr
     const quantity = await deps.navision.getStock(partNo);
     if (quantity !== null) stock[partNo] = quantity;
   }
-  const sprs = await deps.db.spr.findMany({ where: { status: { not: "Rejected" } } });
-  return suggestSprs(
-    demand,
-    stock,
-    sprs.map((spr) => ({ sprNo: spr.sprNo, partNo: spr.partNo, quantity: spr.quantity, status: spr.status })),
-  );
+  const sprs = await deps.db.spr.findMany({ where: { status: { not: "Rejected" } },
+    select: { sprNo: true, partNo: true, quantity: true, status: true } });
+  return suggestSprs(demand, stock, sprs);
 }
 
 async function buildEvidence(deps: Pick<Deps, "db" | "navision" | "clock">, spr: SprRow): Promise<SprEvidence> {
-  const part = await lookupPart(deps, spr.partNo);
+  const part = await deps.navision.getItem(spr.partNo);
   const demand = (await gatherDemand(deps)).filter((line) => line.partNo === spr.partNo);
   let sourceOrder: SprEvidence["sourceOrder"] = null;
   if (spr.sourceOrderNo) {
@@ -132,7 +168,7 @@ async function buildEvidence(deps: Pick<Deps, "db" | "navision" | "clock">, spr:
   return {
     capturedAt: deps.clock.now().toISOString(),
     stockQty: part ? part.stockQty : null,
-    lastPurchasePrice: part?.item.purchasePrice ?? spr.unitPrice,
+    lastPurchasePrice: part?.purchasePrice ?? spr.unitPrice,
     currency: spr.currency,
     demandQty: demand.reduce((sum, line) => sum + line.quantity, 0),
     openOrders: demand.map((line) => ({ orderRef: line.orderRef, customerName: line.customerName, quantity: line.quantity })),
@@ -144,11 +180,11 @@ async function buildEvidence(deps: Pick<Deps, "db" | "navision" | "clock">, spr:
 
 function requireProductManager(actor: Actor): void {
   if (actor.role !== "product_manager" && actor.role !== "system") {
-    throw new UserError("Only a product manager can raise or submit an SPR. Switch persona to continue.");
+    throw new UserError("Only a product manager can raise or submit an SPR.");
   }
 }
 
-export async function getSpr(deps: Pick<Deps, "db">, sprNo: string): Promise<SprRow> {
+export async function getSpr(deps: { db: Pick<SprStore, "spr"> }, sprNo: string): Promise<SprRow> {
   const spr = await deps.db.spr.findUnique({ where: { sprNo } });
   if (!spr) throw new UserError(`${sprNo} does not exist.`);
   return spr;
@@ -173,35 +209,38 @@ export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "
   const unitPrice = part.item.purchasePrice;
   requireThat(unitPrice, `Navision has no purchase price for ${part.item.itemNo}, so the SPR cannot be filled in. Add the price in Navision first.`);
 
-  const sprNo = await nextReference(deps, "spr");
-  await deps.db.spr.create({
-    data: {
-      sprNo,
-      status: "Draft",
-      partNo: part.item.itemNo,
-      description: part.item.description,
-      vendorId: part.item.vendorId,
-      vendorName: part.vendor?.name ?? part.item.vendorId,
-      unitPrice,
-      currency: part.item.currency,
-      quantity: input.quantity as number,
-      reason: input.reason.trim(),
-      // Sell price and margin are optional extras; they are only kept when the feature flag is on.
-      sellPrice: deps.config.showMargin ? part.item.price : null,
-      sourceOrderNo: input.sourceOrderNo || null,
-      requestedBy: actor.name,
-      createdAt: deps.clock.now(),
-    },
+  return deps.db.$transaction(async db => {
+    const sprNo = await nextReference({ db }, "spr");
+    await db.spr.create({
+      data: {
+        sprNo,
+        status: "Draft",
+        partNo: part.item.itemNo,
+        description: part.item.description,
+        vendorId: part.item.vendorId,
+        vendorName: part.vendor?.name ?? part.item.vendorId,
+        unitPrice,
+        currency: part.item.currency,
+        quantity: input.quantity as number,
+        reason: input.reason.trim(),
+        // Sell price and margin are optional extras; they are only kept when the feature flag is on.
+        sellPrice: deps.config.showMargin ? part.item.price : null,
+        sourceOrderNo: input.sourceOrderNo || null,
+        requesterId: actor.id ?? null,
+        requestedBy: actor.name,
+        createdAt: deps.clock.now(),
+      },
+    });
+    await recordAudit({ db, clock: deps.clock }, {
+      actor,
+      action: "spr_created",
+      entityType: "spr",
+      entityId: sprNo,
+      orderNo: input.sourceOrderNo || null,
+      summary: `${actor.name} raised ${sprNo}: ${input.quantity} x ${part.item.itemNo} from ${part.vendor?.name ?? part.item.vendorId} at ${part.item.currency} ${part.item.purchasePrice} (vendor and price filled from Navision).`,
+    });
+    return sprNo;
   });
-  await recordAudit(deps, {
-    actor,
-    action: "spr_created",
-    entityType: "spr",
-    entityId: sprNo,
-    orderNo: input.sourceOrderNo || null,
-    summary: `${actor.name} raised ${sprNo}: ${input.quantity} x ${part.item.itemNo} from ${part.vendor?.name ?? part.item.vendorId} at ${part.item.currency} ${part.item.purchasePrice} (vendor and price filled from Navision).`,
-  });
-  return sprNo;
 }
 
 /**
@@ -212,6 +251,7 @@ export async function createSpr(deps: Pick<Deps, "db" | "clock" | "navision" | "
 export async function updateSprDraft(deps: Pick<Deps, "db" | "clock" | "navision" | "config">, actor: Actor, sprNo: string, input: CreateSprInput): Promise<number> {
   requireProductManager(actor);
   const draft = await getSpr(deps, sprNo);
+  if (actor.id) requireThat(draft.requesterId === actor.id, "Only the requester may change this SPR.");
   requireThat(draft.status === "Draft", `${sprNo} is ${draft.status}; only a Draft SPR can be edited.`);
   const problem = validateSprDraft(input);
   if (problem) throw new UserError(problem);
@@ -240,23 +280,29 @@ export async function updateSprDraft(deps: Pick<Deps, "db" | "clock" | "navision
   const changes = typed.filter((change) => change.before !== change.after);
   if (changes.length === 0) return 0;
 
-  await deps.db.spr.update({ where: { sprNo }, data: after });
-  for (const change of changes) {
-    await recordAudit(deps, {
-      actor,
-      action: "spr_draft_edited",
-      entityType: "spr",
-      entityId: sprNo,
-      orderNo: draft.sourceOrderNo,
-      field: change.field,
-      oldValue: change.before,
-      newValue: change.after,
-      summary:
-        `${actor.name} changed the ${change.field === "partNo" ? "part number" : change.field} of draft ${sprNo} from "${change.before}" to "${change.after}"` +
-        (change.field === "partNo" ? `; vendor ${after.vendorName} and price ${after.currency} ${after.unitPrice} were filled from Navision.` : "."),
+  return deps.db.$transaction(async db => {
+    const changed = await db.spr.updateMany({
+      where: { sprNo, status: "Draft", partNo: draft.partNo, quantity: draft.quantity, reason: draft.reason },
+      data: after,
     });
-  }
-  return changes.length;
+    requireThat(changed.count === 1, "This draft changed. Refresh it before editing.");
+    for (const change of changes) {
+      await recordAudit({ db, clock: deps.clock }, {
+        actor,
+        action: "spr_draft_edited",
+        entityType: "spr",
+        entityId: sprNo,
+        orderNo: draft.sourceOrderNo,
+        field: change.field,
+        oldValue: change.before,
+        newValue: change.after,
+        summary:
+          `${actor.name} changed the ${change.field === "partNo" ? "part number" : change.field} of draft ${sprNo} from "${change.before}" to "${change.after}"` +
+          (change.field === "partNo" ? `; vendor ${after.vendorName} and price ${after.currency} ${after.unitPrice} were filled from Navision.` : "."),
+      });
+    }
+    return changes.length;
+  });
 }
 
 function staffByName(directory: StaffDirectory, name: string | null): StaffMember | null {
@@ -264,15 +310,15 @@ function staffByName(directory: StaffDirectory, name: string | null): StaffMembe
 }
 
 /** Creates a fresh single-use link for one recipient and stores only its hash. */
-async function issueApprovalLink(deps: Pick<Deps, "db" | "clock" | "config">, sprNo: string, recipient: StaffMember): Promise<{ url: string; expiresAt: Date }> {
+async function issueApprovalLink(deps: SprWork, sprNo: string, recipient: StaffMember): Promise<{ url: string; expiresAt: Date }> {
   const now = deps.clock.now();
   const expiresAt = addHours(now, deps.config.approvalLinkTtlHours);
   const token = createApprovalToken({ sprNo, recipient: recipient.name, expiresAt: expiresAt.toISOString(), nonce: randomUUID() }, deps.config.approvalLinkSecret);
-  await deps.db.approvalToken.create({ data: { sprNo, recipient: recipient.name, tokenHash: sha256OfText(token), issuedAt: now, expiresAt } });
+  await deps.db.approvalToken.create({ data: { sprNo, recipientId: recipient.id, recipient: recipient.name, tokenHash: sha256OfText(token), issuedAt: now, expiresAt } });
   return { url: `${deps.config.appBaseUrl}/approve/${token}`, expiresAt };
 }
 
-async function messageData(deps: Pick<Deps, "db" | "clock" | "config">, spr: SprRow, recipient: StaffMember): Promise<SprMessageData> {
+async function messageData(deps: SprWork, spr: SprRow, recipient: StaffMember): Promise<SprMessageData> {
   const link = await issueApprovalLink(deps, spr.sprNo, recipient);
   const evidence = parseEvidence(spr);
   return {
@@ -289,128 +335,95 @@ async function messageData(deps: Pick<Deps, "db" | "clock" | "config">, spr: Spr
     stockQty: evidence?.stockQty ?? null,
     approvalUrl: link.url,
     linkExpiresAt: link.expiresAt,
+    timeZone: deps.config.timeZone,
     appeal: spr.appealedAt && spr.appealReason ? { rejectedBy: spr.firstRejectedBy ?? "The approver", remarks: spr.firstRejectionRemarks, reason: spr.appealReason } : null,
   };
 }
 
-/** Plans the reminder ladder (src/domain/spr/stateMachine.ts) from `from`: on submission, and again on an appeal. */
-async function scheduleLadder(deps: Pick<Deps, "db">, sprNo: string, from: Date): Promise<void> {
-  for (const step of planReminders(from)) {
-    await deps.db.scheduledJob.create({
+/** Both a new submission and the single permitted appeal start an approval round. */
+async function startRound(deps: Deps, actor: Actor, sprNo: string, appeal?: string): Promise<void> {
+  requireProductManager(actor);
+  const original = await getSpr(deps, sprNo);
+  if (actor.id) requireThat(original.requesterId === actor.id, "Only the requester may change this SPR.");
+  const transition = nextSprStatus(original.status as SprStatus, appeal === undefined ? "submit" : "appeal",
+    { alreadyAppealed: original.appealedAt !== null });
+  if (!transition.ok) throw new UserError(transition.error);
+  if (appeal !== undefined) {
+    const problem = validateAppealReason(appeal, original.reason);
+    if (problem) throw new UserError(problem);
+  }
+
+  // Read the reference data and demand outside the short write transaction.
+  const [directory, away, evidence] = await Promise.all([staffDirectory(deps), isApproverAway(deps), buildEvidence(deps, original)]);
+  const now = deps.clock.now();
+  const assignment = chooseAssignee(directory, now, { approverAway: away, timeZone: deps.config.timeZone });
+  const recipient = assignment.assignee;
+  const destination = recipient.name + (assignment.toStandIn ? " (stand-in)" : "");
+  const steps = sprSchedule(deps.config);
+  await writeSpr(deps, async tx => {
+    const claimed = await tx.db.spr.updateMany({
+      where: { sprNo, status: original.status, appealedAt: null, requesterId: original.requesterId,
+        partNo: original.partNo, quantity: original.quantity, reason: original.reason },
       data: {
-        type: JOB_TYPES[step.kind],
-        dueAt: step.dueAt,
-        status: "pending",
-        entityType: "spr",
-        entityId: sprNo,
-        payloadJson: JSON.stringify({ afterHours: step.afterHours }),
-        createdAt: from,
+        status: transition.status, submittedAt: now, assigneeId: recipient.id, assignedTo: recipient.name,
+        routingNote: assignment.note, evidenceJson: JSON.stringify(evidence),
+        ...(appeal === undefined ? {} : {
+          firstRejectedBy: original.decidedBy, firstRejectedAt: original.decidedAt, firstRejectionRemarks: original.decisionRemarks,
+          appealedAt: now, appealReason: appeal.trim(), decidedAt: null, decidedBy: null, decisionRemarks: null, escalatedAt: null,
+        }),
       },
     });
-  }
-}
-
-/** Draft to Submitted: decide who must approve, send them a signed link, and schedule the reminders. */
-export async function submitSpr(deps: Deps, actor: Actor, sprNo: string): Promise<void> {
-  requireProductManager(actor);
-  const draft = await getSpr(deps, sprNo);
-  const transition = nextSprStatus(draft.status as SprStatus, "submit");
-  if (!transition.ok) throw new UserError(transition.error);
-
-  const now = deps.clock.now();
-  const directory = await staffDirectory(deps);
-  const assignment = chooseAssignee(directory, now, { approverAway: await isApproverAway(deps) });
-  const evidence = await buildEvidence(deps, draft);
-  const spr = await deps.db.spr.update({
-    where: { sprNo },
-    data: { status: transition.status, submittedAt: now, assignedTo: assignment.assignee.name, routingNote: assignment.note, evidenceJson: JSON.stringify(evidence) },
-  });
-
-  await scheduleLadder(deps, sprNo, now);
-  await deps.notifier.send(buildSprApprovalRequest(assignment.assignee, await messageData(deps, spr, assignment.assignee), assignment.note));
-  await recordAudit(deps, {
-    actor,
-    action: "spr_submitted",
-    entityType: "spr",
-    entityId: sprNo,
-    orderNo: spr.sourceOrderNo,
-    summary: `${actor.name} submitted ${sprNo}. An approval link went to ${assignment.assignee.name}${assignment.toStandIn ? " (stand-in)" : ""}; reminders at 24 and 48 hours, the hand-over to the stand-in at 72, one more reminder at 96, and a check at 144 hours that tells the requester if every link has expired.`,
-    reason: assignment.note,
+    requireThat(claimed.count === 1, "This request changed. Refresh it before submitting.");
+    const spr = await getSpr(tx, sprNo);
+    requireThat(original.partNo === spr.partNo && original.reason === spr.reason, "This request changed. Refresh it before submitting.");
+    await tx.db.scheduledJob.createMany({ data: planReminders(now, steps).map(step => ({
+      type: JOB_TYPES[step.kind], dueAt: step.dueAt, status: "pending", entityType: "spr", entityId: sprNo,
+      payloadJson: JSON.stringify({ afterHours: step.afterHours }), createdAt: now,
+    })) });
+    await tx.notify(buildSprApprovalRequest(recipient, await messageData(tx, spr, recipient), assignment.note));
+    await recordAudit(tx, {
+      actor, entityType: "spr", entityId: sprNo, orderNo: spr.sourceOrderNo,
+      ...(appeal === undefined ? {
+        action: "spr_submitted", reason: assignment.note,
+        summary: `${actor.name} submitted ${sprNo}. An approval link went to ${destination} with the following schedule. ${steps.map(step => step.kind + " at " + step.afterHours + "h").join(", ")}.`,
+      } : {
+        action: "spr_appealed", oldValue: original.reason, newValue: spr.appealReason, reason: spr.appealReason,
+        summary: `${actor.name} appealed ${sprNo} after ${original.decidedBy ?? "the approver"} rejected it. A new approval link went to ${destination}. Reminders start again. A second rejection closes the case.`,
+      }),
+    });
   });
 }
 
-/**
- * Rejected to Submitted, once (DECISIONS 71): the product manager appeals with another reason. The first rejection is kept
- * on the SPR and shown to the approver; the reminder ladder starts again from now; whoever must decide gets a new link.
- * A second rejection is final: the case is closed and a new SPR has to be raised.
- */
-export async function appealSpr(deps: Deps, actor: Actor, sprNo: string, appealReason: string): Promise<void> {
-  requireProductManager(actor);
-  const rejected = await getSpr(deps, sprNo);
-  const transition = nextSprStatus(rejected.status as SprStatus, "appeal", { alreadyAppealed: rejected.appealedAt !== null });
-  if (!transition.ok) throw new UserError(transition.error);
-  const problem = validateAppealReason(appealReason, rejected.reason);
-  if (problem) throw new UserError(problem);
+export function submitSpr(deps: Deps, actor: Actor, sprNo: string) {
+  return startRound(deps, actor, sprNo);
+}
 
-  const now = deps.clock.now();
-  const directory = await staffDirectory(deps);
-  const assignment = chooseAssignee(directory, now, { approverAway: await isApproverAway(deps) });
-  // Stock and open orders may have changed since the first decision, so the approver sees fresh evidence.
-  const evidence = await buildEvidence(deps, rejected);
-  const spr = await deps.db.spr.update({
-    where: { sprNo },
-    data: {
-      status: transition.status,
-      firstRejectedBy: rejected.decidedBy,
-      firstRejectedAt: rejected.decidedAt,
-      firstRejectionRemarks: rejected.decisionRemarks,
-      appealedAt: now,
-      appealReason: appealReason.trim(),
-      // The appeal is a new round: waiting time, reminders and the hand-over to the stand-in count from now.
-      submittedAt: now,
-      decidedAt: null,
-      decidedBy: null,
-      decisionRemarks: null,
-      escalatedAt: null,
-      assignedTo: assignment.assignee.name,
-      routingNote: assignment.note,
-      evidenceJson: JSON.stringify(evidence),
-    },
-  });
-  await scheduleLadder(deps, sprNo, now);
-  await deps.notifier.send(buildSprApprovalRequest(assignment.assignee, await messageData(deps, spr, assignment.assignee), assignment.note));
-  await recordAudit(deps, {
-    actor,
-    action: "spr_appealed",
-    entityType: "spr",
-    entityId: sprNo,
-    orderNo: spr.sourceOrderNo,
-    oldValue: rejected.reason,
-    newValue: spr.appealReason,
-    reason: spr.appealReason,
-    summary: `${actor.name} appealed ${sprNo} after ${rejected.decidedBy ?? "the approver"} rejected it. A new approval link went to ${assignment.assignee.name}${assignment.toStandIn ? " (stand-in)" : ""}; the reminders start again. A second rejection closes the case.`,
-  });
+export function appealSpr(deps: Deps, actor: Actor, sprNo: string, appealReason: string) {
+  return startRound(deps, actor, sprNo, appealReason);
 }
 
 /** Sends a new link to whoever must decide (for example when the earlier one expired). */
 export async function resendApprovalLink(deps: Deps, actor: Actor, sprNo: string): Promise<void> {
   requireProductManager(actor);
-  const spr = await getSpr(deps, sprNo);
-  requireThat(spr.status === "Submitted", `${sprNo} is ${spr.status}; a link is only sent while an SPR waits for a decision.`);
-  const directory = await staffDirectory(deps);
-  const assignee = staffByName(directory, spr.assignedTo);
-  requireThat(assignee, `${spr.assignedTo} is no longer in the staff file.`);
-  const data = await messageData(deps, spr, assignee);
-  await deps.notifier.send(buildSprApprovalRequest(assignee, data, spr.routingNote));
-  // The new link has its own expiry: if nobody uses it, the requester is told again then.
-  await scheduleLapseCheck(deps, sprNo, data.linkExpiresAt);
-  await recordAudit(deps, {
-    actor,
-    action: "spr_reminder_sent",
-    entityType: "spr",
-    entityId: sprNo,
-    orderNo: spr.sourceOrderNo,
-    summary: `${actor.name} sent a new approval link for ${sprNo} to ${assignee.name}.`,
+  await whileWaiting(deps, sprNo, async tx => {
+    const spr = await getSpr(tx, sprNo);
+    if (actor.id) requireThat(spr.requesterId === actor.id, "Only the requester may change this SPR.");
+    requireThat(spr.status === "Submitted", `${sprNo} is ${spr.status}; a link is only sent while an SPR waits for a decision.`);
+    const directory = await staffDirectory(tx);
+    const assignee = staffByName(directory, spr.assignedTo);
+    requireThat(assignee, `${spr.assignedTo} is no longer in the staff file.`);
+    const data = await messageData(tx, spr, assignee);
+    await tx.notify(buildSprApprovalRequest(assignee, data, spr.routingNote));
+    // The new link has its own expiry: if nobody uses it, the requester is told again then.
+    await scheduleLapseCheck(tx, sprNo, data.linkExpiresAt);
+    await recordAudit(tx, {
+      actor,
+      action: "spr_reminder_sent",
+      entityType: "spr",
+      entityId: sprNo,
+      orderNo: spr.sourceOrderNo,
+      summary: `${actor.name} sent a new approval link for ${sprNo} to ${assignee.name}.`,
+    });
   });
 }
 
@@ -419,15 +432,26 @@ export async function resendApprovalLink(deps: Deps, actor: Actor, sprNo: string
 /** The ScheduledJob type for each step of the reminder ladder (src/domain/spr/stateMachine.ts). */
 const JOB_TYPES: Record<ReminderStep["kind"], string> = { reminder: "spr_reminder", escalate: "spr_escalation", lapse_check: "spr_lapse_check" };
 
-const SYSTEM: Actor = { name: "OrderFlow (system)", role: "system" };
 
 function hoursFromPayload(job: SprJob): number {
   const payload = z.object({ afterHours: z.number() }).safeParse(JSON.parse(job.payloadJson));
   return payload.success ? payload.data.afterHours : 0;
 }
 
-/** 24 and 48 hours after submission: remind whoever must decide. If the approver has gone on leave, the stand-in takes over now. */
-export async function sprReminderJob(deps: Deps, job: SprJob): Promise<string> {
+/** Reassignment invalidates every outstanding link to the former approver. */
+async function handOver(deps: SprWork, sprNo: string, assignee: StaffMember, note: string | null, escalated = false) {
+  const now = deps.clock.now();
+  const spr = await deps.db.spr.update({ where: { sprNo }, data: {
+    assigneeId: assignee.id, assignedTo: assignee.name, routingNote: note, ...(escalated ? { escalatedAt: now } : {}),
+  } });
+  await deps.db.approvalToken.updateMany({
+    where: { sprNo, usedAt: null, revokedAt: null }, data: { revokedAt: now },
+  });
+  return spr;
+}
+
+/** At each scheduled reminder, notify whoever must decide. If the approver has gone on leave, the stand-in takes over now. */
+export async function sprReminderJob(deps: SprWork, job: SprJob): Promise<string> {
   const spr = await getSpr(deps, job.entityId);
   if (spr.status !== "Submitted") return `${spr.sprNo}: no reminder, it is already ${spr.status}.`;
   const hours = hoursFromPayload(job);
@@ -435,16 +459,16 @@ export async function sprReminderJob(deps: Deps, job: SprJob): Promise<string> {
   let assignee = staffByName(directory, spr.assignedTo);
   let current = spr;
 
-  const assignment = chooseAssignee(directory, deps.clock.now(), { approverAway: await isApproverAway(deps) });
+  const assignment = chooseAssignee(directory, deps.clock.now(), { approverAway: await isApproverAway(deps), timeZone: deps.config.timeZone });
   if (assignment.toStandIn && assignee?.id !== assignment.assignee.id) {
     assignee = assignment.assignee;
-    current = await deps.db.spr.update({ where: { sprNo: spr.sprNo }, data: { assignedTo: assignee.name, routingNote: assignment.note } });
+    current = await handOver(deps, spr.sprNo, assignee, assignment.note);
   }
   if (!assignee) return `${spr.sprNo}: no reminder, ${spr.assignedTo} is not in the staff file.`;
 
-  await deps.notifier.send(buildSprReminder(assignee, await messageData(deps, current, assignee), hours));
+  await deps.notify(buildSprReminder(assignee, await messageData(deps, current, assignee), hours));
   await recordAudit(deps, {
-    actor: SYSTEM,
+    actor: SYSTEM_ACTOR,
     action: "spr_reminder_sent",
     entityType: "spr",
     entityId: spr.sprNo,
@@ -454,8 +478,8 @@ export async function sprReminderJob(deps: Deps, job: SprJob): Promise<string> {
   return `${spr.sprNo}: ${hours}-hour reminder sent to ${assignee.name}.`;
 }
 
-/** 72 hours after submission: the SPR goes to the stand-in. */
-export async function sprEscalationJob(deps: Deps, job: SprJob): Promise<string> {
+/** At the configured handover time, the SPR goes to the stand-in. */
+export async function sprEscalationJob(deps: SprWork, job: SprJob): Promise<string> {
   const spr = await getSpr(deps, job.entityId);
   if (spr.status !== "Submitted") return `${spr.sprNo}: no hand-over, it is already ${spr.status}.`;
   const hours = hoursFromPayload(job);
@@ -466,14 +490,14 @@ export async function sprEscalationJob(deps: Deps, job: SprJob): Promise<string>
 
   if (spr.assignedTo === standIn.name) {
     // It was already with the stand-in (planned leave): this is one more reminder.
-    await deps.notifier.send(buildSprReminder(standIn, await messageData(deps, spr, standIn), hours));
+    await deps.notify(buildSprReminder(standIn, await messageData(deps, spr, standIn), hours));
     return `${spr.sprNo}: ${hours}-hour reminder sent to ${standIn.name}.`;
   }
   const note = `No decision from ${approver.name} after ${hours} hours, so ${spr.sprNo} went to ${standIn.name} as the stand-in.`;
-  const updated = await deps.db.spr.update({ where: { sprNo: spr.sprNo }, data: { assignedTo: standIn.name, routingNote: note, escalatedAt: deps.clock.now() } });
-  await deps.notifier.send(buildSprEscalation(standIn, await messageData(deps, updated, standIn), hours, approver.name));
+  const updated = await handOver(deps, spr.sprNo, standIn, note, true);
+  await deps.notify(buildSprEscalation(standIn, await messageData(deps, updated, standIn), hours, approver.name));
   await recordAudit(deps, {
-    actor: SYSTEM,
+    actor: SYSTEM_ACTOR,
     action: "spr_escalated",
     entityType: "spr",
     entityId: spr.sprNo,
@@ -484,23 +508,24 @@ export async function sprEscalationJob(deps: Deps, job: SprJob): Promise<string>
 }
 
 /**
- * When the last approval link runs out (144 hours, or the expiry of a link sent again): if nobody decided, the product manager
+ * When the last approval link runs out (including any link sent again): if nobody decided, the product manager
  * is told, because there is no one above the stand-in to escalate to. A link still open moves the check to that link's expiry.
  */
-export async function sprLapseCheckJob(deps: Deps, job: SprJob): Promise<string> {
+export async function sprLapseCheckJob(deps: SprWork, job: SprJob): Promise<string> {
   const spr = await getSpr(deps, job.entityId);
   if (spr.status !== "Submitted") return `${spr.sprNo}: no lapse notice, it is already ${spr.status}.`;
   const now = deps.clock.now();
-  const links = await deps.db.approvalToken.findMany({ where: { sprNo: spr.sprNo, usedAt: null, revokedAt: null }, orderBy: { expiresAt: "desc" } });
-  const latest = links[0]?.expiresAt ?? null;
+  const link = await deps.db.approvalToken.findFirst({ where: { sprNo: spr.sprNo, usedAt: null, revokedAt: null },
+    orderBy: { expiresAt: "desc" }, select: { expiresAt: true } });
+  const latest = link?.expiresAt ?? null;
   if (latest && latest > now) {
     await scheduleLapseCheck(deps, spr.sprNo, latest);
-    return `${spr.sprNo}: a link is still open until ${formatDateTime(latest)}; the check moves there.`;
+    return `${spr.sprNo}: a link is still open until ${formatDateTime(latest, deps.config.timeZone)}; the check moves there.`;
   }
   const directory = await staffDirectory(deps);
   const requester = staffByName(directory, spr.requestedBy);
   if (!requester) return `${spr.sprNo}: every link expired, but ${spr.requestedBy} is not in the staff file to be told.`;
-  await deps.notifier.send(
+  await deps.notify(
     buildSprLapsed(requester, {
       sprNo: spr.sprNo,
       partNo: spr.partNo,
@@ -508,10 +533,11 @@ export async function sprLapseCheckJob(deps: Deps, job: SprJob): Promise<string>
       assignedTo: spr.assignedTo ?? "the approver",
       hoursWaiting: spr.submittedAt ? Math.floor(hoursBetween(spr.submittedAt, now)) : 0,
       lastLinkExpiredAt: latest ?? now,
+      timeZone: deps.config.timeZone,
     }),
   );
   await recordAudit(deps, {
-    actor: SYSTEM,
+    actor: SYSTEM_ACTOR,
     action: "spr_lapsed",
     entityType: "spr",
     entityId: spr.sprNo,
@@ -522,7 +548,7 @@ export async function sprLapseCheckJob(deps: Deps, job: SprJob): Promise<string>
 }
 
 /** One pending lapse check per SPR, due when its newest link expires (a minute after, so the link has really expired). */
-async function scheduleLapseCheck(deps: Pick<Deps, "db" | "clock">, sprNo: string, linkExpiresAt: Date): Promise<void> {
+async function scheduleLapseCheck(deps: SprWork, sprNo: string, linkExpiresAt: Date): Promise<void> {
   const dueAt = new Date(linkExpiresAt.getTime() + 60_000);
   const pending = await deps.db.scheduledJob.findFirst({ where: { entityType: "spr", entityId: sprNo, type: "spr_lapse_check", status: "pending" } });
   if (pending) {
@@ -539,14 +565,13 @@ async function scheduleLapseCheck(deps: Pick<Deps, "db" | "clock">, sprNo: strin
 // ------------------------------------------------------------------------------------- the approver's leave days
 
 /** Leave days the approver picked in the app (stored as an app setting, like the away switch; a demo reset clears them). */
-export const APPROVER_LEAVE_SETTING = "spr.approverLeave";
 
 const LeaveListSchema = z.array(z.object({ from: z.string(), to: z.string() }));
 
 export type AppLeave = { from: string; to: string };
 
 /** The leave days the approver entered in the app, earliest first. */
-export async function listApproverLeave(deps: Pick<Deps, "db">): Promise<AppLeave[]> {
+export async function listApproverLeave(deps: { db: Pick<SprStore, "appSetting"> }): Promise<AppLeave[]> {
   const setting = await deps.db.appSetting.findUnique({ where: { key: APPROVER_LEAVE_SETTING } });
   if (!setting) return [];
   const parsed = LeaveListSchema.safeParse(JSON.parse(setting.value));
@@ -557,7 +582,7 @@ export async function listApproverLeave(deps: Pick<Deps, "db">): Promise<AppLeav
  * The staff directory the SPR rules use: Navision's, with the leave days the approver entered in the app added to Navision's
  * planned leave. Both count the same way: an SPR submitted (or reminded) on a leave day goes to the stand-in.
  */
-export async function staffDirectory(deps: Pick<Deps, "db" | "navision">): Promise<StaffDirectory> {
+export async function staffDirectory(deps: Pick<SprWork, "db" | "navision">): Promise<StaffDirectory> {
   const directory = await deps.navision.getStaffDirectory();
   const appLeave = await listApproverLeave(deps);
   return { ...directory, plannedLeave: [...directory.plannedLeave, ...appLeave.map((leave) => ({ staffId: directory.approverId, ...leave }))] };
@@ -566,7 +591,7 @@ export async function staffDirectory(deps: Pick<Deps, "db" | "navision">): Promi
 async function requireTheApprover(deps: Pick<Deps, "navision">, actor: Actor, what: string): Promise<StaffMember> {
   const directory = await deps.navision.getStaffDirectory();
   const approver = directory.staff.find((member) => member.id === directory.approverId);
-  requireThat(approver && actor.name === approver.name, `Only ${approver?.name ?? "the approver"} can ${what}.`);
+  requireThat(approver && (actor.id ? actor.id === approver.id : actor.name === approver.name), `Only ${approver?.name ?? "the approver"} can ${what}.`);
   return approver;
 }
 
@@ -583,9 +608,9 @@ async function saveApproverLeave(deps: Pick<Deps, "db">, leave: AppLeave[]): Pro
  * The approver picks the days she will be away (first and last day, both included). From the first day, new SPRs go to the
  * stand-in, and SPRs already waiting for her move at their next reminder: exactly as planned leave from Navision.
  */
-export async function addApproverLeave(deps: Pick<Deps, "db" | "clock" | "navision">, actor: Actor, period: { from: string; to: string }): Promise<void> {
+export async function addApproverLeave(deps: Pick<Deps, "db" | "clock" | "navision" | "config">, actor: Actor, period: { from: string; to: string }): Promise<void> {
   await requireTheApprover(deps, actor, "plan her leave");
-  const problem = validateLeavePeriod(period, businessDate(deps.clock.now()));
+  const problem = validateLeavePeriod(period, businessDate(deps.clock.now(), deps.config.timeZone));
   if (problem) throw new UserError(problem);
   const leave = await listApproverLeave(deps);
   requireThat(!leave.some((other) => other.from === period.from && other.to === period.to), "That leave is already planned.");
@@ -620,9 +645,8 @@ export async function removeApproverLeave(deps: Pick<Deps, "db" | "clock" | "nav
 }
 
 /** Janet's "I am away" switch (stored as an app setting). While it is on, new SPRs go straight to the stand-in. */
-export const APPROVER_AWAY_SETTING = "spr.approverAway";
 
-export async function isApproverAway(deps: Pick<Deps, "db">): Promise<boolean> {
+export async function isApproverAway(deps: { db: Pick<SprStore, "appSetting"> }): Promise<boolean> {
   return (await deps.db.appSetting.findUnique({ where: { key: APPROVER_AWAY_SETTING } }))?.value === "true";
 }
 
@@ -634,7 +658,7 @@ export async function setApproverAway(deps: Pick<Deps, "db" | "clock" | "navisio
   const directory = await staffDirectory(deps);
   const approver = directory.staff.find((member) => member.id === directory.approverId);
   const standIn = directory.staff.find((member) => member.id === directory.standInId);
-  requireThat(approver && actor.name === approver.name, `Only ${approver?.name ?? "the approver"} can say whether she is away.`);
+  requireThat(approver && (actor.id ? actor.id === approver.id : actor.name === approver.name), `Only ${approver?.name ?? "the approver"} can say whether she is away.`);
   if ((await isApproverAway(deps)) === away) return;
   if (away) await deps.db.appSetting.upsert({ where: { key: APPROVER_AWAY_SETTING }, create: { key: APPROVER_AWAY_SETTING, value: "true" }, update: { value: "true" } });
   else await deps.db.appSetting.delete({ where: { key: APPROVER_AWAY_SETTING } });
@@ -664,17 +688,21 @@ const LINK_PROBLEMS = {
 };
 
 /** Checks a link without using it up. Returns what the approval page should show. */
-export async function openApprovalLink(deps: Pick<Deps, "db" | "clock" | "config">, token: string): Promise<ApprovalView> {
+export async function openApprovalLink(deps: Pick<Deps, "db" | "clock" | "config">, token: string, actor?: Actor): Promise<ApprovalView> {
   const check = verifyApprovalToken(token, deps.config.approvalLinkSecret, deps.clock.now());
   if (!check.ok) return { state: "closed", message: LINK_PROBLEMS[check.reason], spr: null };
 
   const row = await deps.db.approvalToken.findUnique({ where: { tokenHash: sha256OfText(token) } });
   const spr = await deps.db.spr.findUnique({ where: { sprNo: check.payload.sprNo } });
+  if (deps.config.identity && (!actor?.id || actor.role !== "approver" || actor.id !== row?.recipientId ||
+      actor.id !== spr?.assigneeId || actor.id === spr.requesterId || row.sprNo !== spr.sprNo)) {
+    return { state: "closed", message: "Only the currently assigned approver may use this link.", spr: null };
+  }
   if (!row || !spr) return { state: "closed", message: LINK_PROBLEMS.tampered, spr: null };
   if (spr.status !== "Submitted") {
     return {
       state: "closed",
-      message: `${spr.sprNo} was already ${spr.status.toLowerCase()} by ${spr.decidedBy} on ${formatDateTime(spr.decidedAt)}. This link can no longer be used.`,
+      message: `${spr.sprNo} was already ${spr.status.toLowerCase()} by ${spr.decidedBy} on ${formatDateTime(spr.decidedAt, deps.config.timeZone)}. This link can no longer be used.`,
       spr,
     };
   }
@@ -686,11 +714,11 @@ export async function openApprovalLink(deps: Pick<Deps, "db" | "clock" | "config
  * Records the decision made through a link. The link must be genuine, unexpired and unused, and the SPR must still be waiting.
  * A decision uses up the link, revokes every other link for the SPR and cancels all pending reminders.
  */
-export async function decideSpr(deps: Deps, token: string, input: { decision: "approve" | "reject"; remarks: string }): Promise<SprRow> {
-  const view = await openApprovalLink(deps, token);
+export async function decideSpr(deps: Deps, token: string, input: { decision: "approve" | "reject"; remarks: string }, actor?: Actor): Promise<SprRow> {
+  const view = await openApprovalLink(deps, token, actor);
   if (view.state !== "open") {
     await recordAudit(deps, {
-      actor: SYSTEM,
+      actor: SYSTEM_ACTOR,
       action: "spr_link_rejected",
       entityType: "spr",
       entityId: view.spr?.sprNo ?? "unknown",
@@ -704,42 +732,57 @@ export async function decideSpr(deps: Deps, token: string, input: { decision: "a
   if (!transition.ok) throw new UserError(transition.error);
 
   const now = deps.clock.now();
-  const spr = await deps.db.spr.update({
-    where: { sprNo: view.spr.sprNo },
-    data: { status: transition.status, decidedAt: now, decidedBy: view.recipient, decisionRemarks: remarks || null },
-  });
-  const tokenHash = sha256OfText(token);
-  await deps.db.approvalToken.update({ where: { tokenHash }, data: { usedAt: now } });
-  await deps.db.approvalToken.updateMany({ where: { sprNo: spr.sprNo, usedAt: null, revokedAt: null }, data: { revokedAt: now } });
-  // A decision stops every reminder that has not run yet.
-  await deps.db.scheduledJob.updateMany({ where: { entityType: "spr", entityId: spr.sprNo, status: "pending" }, data: { status: "cancelled" } });
-
   const directory = await staffDirectory(deps);
-  const requester = staffByName(directory, spr.requestedBy);
-  if (requester) {
-    await deps.notifier.send(
-      buildSprDecision(requester, {
-        sprNo: spr.sprNo,
-        partNo: spr.partNo,
-        quantity: spr.quantity,
-        decision: transition.status === "Approved" ? "Approved" : "Rejected",
-        decidedBy: view.recipient,
-        remarks: remarks || null,
-        canAppeal: spr.appealedAt === null,
-      }),
-    );
-  }
-  await recordAudit(deps, {
-    actor: { name: view.recipient, role: "approver" },
-    action: transition.status === "Approved" ? "spr_approved" : "spr_rejected",
-    entityType: "spr",
-    entityId: spr.sprNo,
-    orderNo: spr.sourceOrderNo,
-    reason: remarks || null,
-    summary:
-      `${view.recipient} ${transition.status.toLowerCase()} ${spr.appealedAt ? "the appeal of " : ""}${spr.sprNo} (${spr.quantity} x ${spr.partNo}) through the approval link. Pending reminders were cancelled.` +
-      (transition.status === "Rejected" ? (spr.appealedAt ? " The case is closed." : " The product manager may appeal once.") : ""),
+  const { spr, notice } = await deps.db.$transaction(async (db) => {
+    const claimed = await db.spr.updateMany({
+      where: { sprNo: view.spr.sprNo, status: "Submitted", assigneeId: view.spr.assigneeId, submittedAt: view.spr.submittedAt },
+      data: { status: transition.status, decidedAt: now, decidedBy: view.recipient, decisionRemarks: remarks || null },
+    });
+    requireThat(claimed.count === 1, "The request has changed or a decision has already been recorded.");
+    const consumed = await db.approvalToken.updateMany({
+      where: { tokenHash: sha256OfText(token), sprNo: view.spr.sprNo, usedAt: null, revokedAt: null, expiresAt: { gt: now },
+        ...(deps.config.identity ? { recipientId: actor?.id } : {}) },
+      data: { usedAt: now },
+    });
+    requireThat(consumed.count === 1, "This approval link has expired or is no longer valid.");
+    const spr = await db.spr.findUniqueOrThrow({ where: { sprNo: view.spr.sprNo } });
+    await db.approvalToken.updateMany({ where: { sprNo: spr.sprNo, usedAt: null, revokedAt: null }, data: { revokedAt: now } });
+    // A decision stops every reminder that has not run yet.
+    await db.scheduledJob.updateMany({ where: { entityType: "spr", entityId: spr.sprNo, status: { in: ["pending", "running"] } }, data: { status: "cancelled" } });
+
+    await recordAudit({ db, clock: deps.clock }, {
+      actor: actor ?? { name: view.recipient, role: "approver" },
+      action: transition.status === "Approved" ? "spr_approved" : "spr_rejected",
+      entityType: "spr",
+      entityId: spr.sprNo,
+      orderNo: spr.sourceOrderNo,
+      reason: remarks || null,
+      summary:
+        `${view.recipient} ${transition.status.toLowerCase()} ${spr.appealedAt ? "the appeal of " : ""}${spr.sprNo} (${spr.quantity} x ${spr.partNo}) through the approval link. Pending reminders were cancelled.` +
+        (transition.status === "Rejected" ? (spr.appealedAt ? " The case is closed." : " The product manager may appeal once.") : ""),
+    });
+    if (transition.status === "Approved" && deps.config.identity) {
+      const poNumber = "VPO-" + spr.sprNo;
+      await db.vendorOrder.create({ data: { sprNo: spr.sprNo, poNumber, status: "draft", quantity: spr.quantity, createdAt: now } });
+      await recordAudit({ db, clock: deps.clock }, { actor: SYSTEM_ACTOR, action: "vendor_order_prepared",
+        entityType: "spr", entityId: spr.sprNo, orderNo: spr.sourceOrderNo,
+        summary: poNumber + " prepared for Purchase review. No order has been sent." });
+    }
+    const requester = staffByName(directory, spr.requestedBy);
+    const notice = requester ? await enqueue(db, deps.clock,
+        buildSprDecision(requester, {
+          sprNo: spr.sprNo,
+          partNo: spr.partNo,
+          quantity: spr.quantity,
+          decision: transition.status === "Approved" ? "Approved" : "Rejected",
+          decidedBy: view.recipient,
+          remarks: remarks || null,
+          canAppeal: spr.appealedAt === null,
+        }),
+    ) : null;
+    return { spr, notice };
   });
+  if (notice && !notice.duplicate) await deps.notifier.deliver(notice.id);
   return spr;
 }
 

@@ -1,6 +1,9 @@
 // What: the list of notification types and the plain-text templates that build each message.
 // Who calls it: services build a message here and hand it to the Notifier adapter (the POC writes it to the Outbox table).
 // To extend: add a type to NOTIFICATION_TYPES, write a build...() function below, and call it from a service. See the guide recipe.
+import { sha256OfText } from "./hash";
+import type { VendorPaymentDue } from "./payment/status";
+import { SELLER_NAME } from "./organization";
 import { displayMoney } from "./money";
 import { formatDate, formatDateTime } from "./time";
 
@@ -10,6 +13,7 @@ export const NOTIFICATION_TYPES = {
   spr_escalation: "SPR sent to stand-in",
   spr_decision: "SPR decision",
   spr_lapsed: "SPR: every approval link expired",
+  warehouse_payment_hold: "Warehouse payment hold",
   warehouse_payment_confirmed: "Warehouse: payment confirmed",
   customer_payment_reminder: "Customer payment reminder",
   vendor_payment_due: "Vendor payment due",
@@ -27,6 +31,7 @@ export type NotificationChannel = "email" | "chat";
 export type OutgoingMessage = {
   type: NotificationType;
   channel: NotificationChannel;
+  recipientStaffId?: string;
   toName: string;
   toAddress: string;
   subject: string;
@@ -40,7 +45,11 @@ export type OutgoingMessage = {
   dedupeKey?: string;
 };
 
-type Recipient = { name: string; email: string };
+type Recipient = { id?: string; name: string; email: string };
+
+function toStaff(recipient: Recipient) {
+  return { ...to(recipient), recipientStaffId: recipient.id };
+}
 
 function to(recipient: Recipient): Pick<OutgoingMessage, "toName" | "toAddress"> {
   return { toName: recipient.name, toAddress: recipient.email };
@@ -62,6 +71,7 @@ export type SprMessageData = {
   stockQty: number | null;
   approvalUrl: string;
   linkExpiresAt: Date;
+  timeZone?: string;
   /** Set while an appeal waits: the first rejection and the product manager's new reason. Null on a first submission. */
   appeal: { rejectedBy: string; remarks: string | null; reason: string } | null;
 };
@@ -94,7 +104,7 @@ function sprFacts(data: SprMessageData): string {
     "",
     `Review the evidence and approve or reject here (no login needed):`,
     data.approvalUrl,
-    `This link works once and expires on ${formatDateTime(data.linkExpiresAt)}.`,
+    `This link works once and expires on ${formatDateTime(data.linkExpiresAt, data.timeZone)}.`,
   ].join("\n");
 }
 
@@ -103,7 +113,7 @@ export function buildSprApprovalRequest(recipient: Recipient, data: SprMessageDa
   return {
     type: "spr_approval_request",
     channel: "email",
-    ...to(recipient),
+    ...toStaff(recipient),
     subject: data.appeal ? `${data.sprNo} appeal: decision needed again for ${data.quantity} x ${data.partNo}` : `${data.sprNo}: approval needed for ${data.quantity} x ${data.partNo}`,
     body: `Hello ${recipient.name},\n\n${intro}${data.appeal ? "An appealed SPR is waiting for your decision." : "An SPR is waiting for your decision."}\n\n${sprFacts(data)}`,
     entityType: "spr",
@@ -115,7 +125,7 @@ export function buildSprReminder(recipient: Recipient, data: SprMessageData, hou
   return {
     type: "spr_reminder",
     channel: "email",
-    ...to(recipient),
+    ...toStaff(recipient),
     subject: `Reminder: ${data.sprNo} has waited ${hoursWaiting} hours for a decision`,
     body: `Hello ${recipient.name},\n\n${data.sprNo} was submitted ${hoursWaiting} hours ago and still needs a decision.\n\n${sprFacts(data)}`,
     entityType: "spr",
@@ -128,17 +138,17 @@ export function buildSprReminder(recipient: Recipient, data: SprMessageData, hou
  * To the product manager: nobody decided and every approval link has expired. The system cannot escalate further
  * (there is no one above the stand-in), so a person chooses the next step.
  */
-export function buildSprLapsed(requester: Recipient, data: { sprNo: string; partNo: string; quantity: number; assignedTo: string; hoursWaiting: number; lastLinkExpiredAt: Date }): OutgoingMessage {
+export function buildSprLapsed(requester: Recipient, data: { sprNo: string; partNo: string; quantity: number; assignedTo: string; hoursWaiting: number; lastLinkExpiredAt: Date; timeZone?: string }): OutgoingMessage {
   return {
     type: "spr_lapsed",
     channel: "email",
-    ...to(requester),
+    ...toStaff(requester),
     subject: `${data.sprNo}: no decision after ${data.hoursWaiting} hours, and every approval link has expired`,
     body:
       `Hello ${requester.name},
 
 ${data.sprNo} (${data.quantity} x ${data.partNo}) is still waiting for ${data.assignedTo}. ` +
-      `Every approval link has expired (the last one on ${formatDateTime(data.lastLinkExpiredAt)}), and reminders have stopped.
+      `Every approval link has expired (the last one on ${formatDateTime(data.lastLinkExpiredAt, data.timeZone)}), and reminders have stopped.
 
 ` +
       `What you can do: open ${data.sprNo} and click "Send a new approval link", or contact ${data.assignedTo} directly. ` +
@@ -153,7 +163,7 @@ export function buildSprEscalation(standIn: Recipient, data: SprMessageData, hou
   return {
     type: "spr_escalation",
     channel: "email",
-    ...to(standIn),
+    ...toStaff(standIn),
     subject: `${data.sprNo} needs your decision as stand-in for ${approverName}`,
     body:
       `Hello ${standIn.name},\n\n${data.sprNo} has waited ${hoursWaiting} hours without a decision from ${approverName}, ` +
@@ -180,7 +190,7 @@ export function buildSprDecision(
   return {
     type: "spr_decision",
     channel: "email",
-    ...to(requester),
+    ...toStaff(requester),
     subject: `${data.sprNo} was ${data.decision.toLowerCase()} by ${data.decidedBy}`,
     body:
       `Hello ${requester.name},\n\n${data.sprNo} (${data.quantity} x ${data.partNo}) was ${data.decision.toLowerCase()} by ${data.decidedBy}.\n` +
@@ -197,23 +207,34 @@ export function buildSprDecision(
 
 // ------------------------------------------------------------------ story 4: payments
 
+export function buildWarehousePaymentHold(
+  recipient: Pick<OutgoingMessage, "toName" | "toAddress">, orderNo: string, reviewEventId: number,
+): OutgoingMessage {
+  return {
+    type: "warehouse_payment_hold", channel: "chat", ...recipient,
+    subject: `${orderNo} has a revised invoice. Pause packing.`,
+    body: `The earlier payment confirmation for ${orderNo} covered a different invoice. Hold any remaining units until Finance checks the revision.`,
+    entityType: "order", entityId: orderNo, orderNo, dedupeKey: `warehouse-hold:${reviewEventId}`,
+  };
+}
+
 export function buildWarehousePaymentConfirmed(
   warehouse: Recipient,
-  data: { orderNo: string; customerName: string; piNumber: string; confirmedBy: string; promisedShipDate: string | null },
+  data: { orderNo: string; customerName: string; piNumber: string; confirmedBy: string; promisedShipDate: string | null; reviewEventId?: number | null },
 ): OutgoingMessage {
   return {
     type: "warehouse_payment_confirmed",
     channel: "chat",
     ...to(warehouse),
-    subject: `${data.orderNo}: payment confirmed, ready to pack`,
+    subject: data.reviewEventId ? `${data.orderNo} revised payment confirmed` : `${data.orderNo}: payment confirmed, ready to pack`,
     body:
       `Payment for ${data.orderNo} (${data.customerName}, ${data.piNumber}) was confirmed by ${data.confirmedBy} in Finance.\n` +
-      `The order can be packed.` +
+      (data.reviewEventId ? "This replaces the earlier notice. Check the remaining quantities before packing." : "The order can be packed.") +
       (data.promisedShipDate ? ` Promised ship date: ${formatDate(data.promisedShipDate)}.` : ""),
     entityType: "order",
     entityId: data.orderNo,
     orderNo: data.orderNo,
-    dedupeKey: `warehouse-paid:${data.orderNo}`,
+    dedupeKey: data.reviewEventId ? `warehouse-reconciled:${data.reviewEventId}` : `warehouse-paid:${data.orderNo}`,
   };
 }
 
@@ -237,7 +258,7 @@ export function buildCustomerPaymentReminder(
       ` is still outstanding after ${data.daysWaiting} days.\n\n` +
       `Your order will be packed and shipped as soon as payment is confirmed. ` +
       `If you have already paid, please send us the proof of payment so we can match it.\n\n` +
-      `Thank you,\n${data.senderName}\nSpectra Innovations`,
+      `Thank you,\n${data.senderName}\n${SELLER_NAME}`,
     status: "draft",
     entityType: "order",
     entityId: data.orderNo,
@@ -245,31 +266,32 @@ export function buildCustomerPaymentReminder(
   };
 }
 
+// A receipt changes the PO revision, but only a change to payment facts needs a new reminder.
+export function vendorPaymentKey(payment: VendorPaymentDue, daysBefore: number) {
+  const { poNumber, dueDate, vendorName, currency, amount } = payment;
+  const terms = sha256OfText(JSON.stringify([poNumber, dueDate, vendorName, currency, amount]));
+  return `vendor-payment:${terms}:${daysBefore}d`;
+}
+
+export function vendorPaymentSubject(data: VendorPaymentDue) {
+  return `Vendor payment due ${formatDate(data.dueDate)}: ${data.vendorName} ${data.currency} ${displayMoney(data.amount)}`;
+}
+
 export function buildVendorPaymentDue(
   finance: Recipient,
-  data: {
-    poNumber: string;
-    vendorName: string;
-    currency: string;
-    amount: string;
-    dueDate: string;
-    /** Days from today to the due date (0 = today). Used in the wording. */
-    daysUntilDue: number;
-    /** Which reminder this is (3 = the "three days before" one). The same reminder is never written twice. */
-    reminderDaysBefore: number;
-  },
+  data: VendorPaymentDue & { reminderDaysBefore: number },
 ): OutgoingMessage {
   return {
     type: "vendor_payment_due",
     channel: "email",
-    ...to(finance),
-    subject: `Vendor payment due ${formatDate(data.dueDate)}: ${data.vendorName} ${data.currency} ${displayMoney(data.amount)}`,
+    ...toStaff(finance),
+    subject: vendorPaymentSubject(data),
     body:
       `Payment of ${data.currency} ${displayMoney(data.amount)} to ${data.vendorName} for ${data.poNumber} is due on ${formatDate(data.dueDate)} ` +
       `(${data.daysUntilDue === 0 ? "today" : `in ${data.daysUntilDue} day${data.daysUntilDue === 1 ? "" : "s"}`}).`,
     entityType: "payment",
     entityId: data.poNumber,
-    dedupeKey: `vendor-payment:${data.poNumber}:${data.reminderDaysBefore}d`,
+    dedupeKey: vendorPaymentKey(data, data.reminderDaysBefore),
   };
 }
 
@@ -294,21 +316,21 @@ export function shipDateAlertKey(orderNo: string, promisedShipDate: string): str
 /** One alert per shipment and stage (due soon, overdue) that names every required document still missing. */
 export function buildDocumentDueAlert(
   owner: Recipient,
-  data: { shipmentNo: string; reference: string; partyName: string; documentLabels: string[]; dueAt: Date; overdue: boolean; orderNo: string | null },
+  data: { shipmentNo: string; reference: string; partyName: string; documentLabels: string[]; dueAt: Date; timeZone?: string; overdue: boolean; orderNo: string | null },
 ): OutgoingMessage {
   const documents = listInWords(data.documentLabels);
   const plural = data.documentLabels.length > 1;
   return {
     type: "document_due_alert",
     channel: "email",
-    ...to(owner),
+    ...toStaff(owner),
     subject: `${documents} ${data.overdue ? "overdue" : "due soon"} for ${data.reference} (${data.partyName})`,
     body:
       `${documents} ${plural ? "are" : "is"} still missing for ${data.reference} (${data.partyName}, shipment ${data.shipmentNo}` +
       (data.orderNo ? `, for order ${data.orderNo}` : "") +
       `).
 ` +
-      `${plural ? "They" : "It"} ${data.overdue ? (plural ? "were" : "was") : plural ? "are" : "is"} due on ${formatDateTime(data.dueAt)}.
+      `${plural ? "They" : "It"} ${data.overdue ? (plural ? "were" : "was") : plural ? "are" : "is"} due on ${formatDateTime(data.dueAt, data.timeZone)}.
 ` +
       `Please request ${plural ? "the documents" : "the document"} and record the outcome on the shipment page.`,
     entityType: "shipment",
@@ -329,7 +351,7 @@ export function buildDocumentRequest(
     subject: `Request: ${data.documentLabel} for ${data.reference}`,
     body:
       `Hello ${party.name},\n\nWe have not yet received the ${data.documentLabel} for ${data.reference}. ` +
-      `Please send it as a PDF by reply.\n\nThank you,\n${data.requestedBy}\nSpectra Innovations`,
+      `Please send it as a PDF by reply.\n\nThank you,\n${data.requestedBy}\n${SELLER_NAME}`,
     entityType: "shipment",
     entityId: data.shipmentNo,
     orderNo: data.orderNo,
@@ -343,7 +365,7 @@ export function buildTaskAssigned(
   return {
     type: "task_assigned",
     channel: "email",
-    ...to(assignee),
+    ...toStaff(assignee),
     subject: `Assigned to you: ${data.reference} (${data.shipmentNo})`,
     body: `Hello ${assignee.name},\n\n${data.assignedBy} assigned shipment ${data.shipmentNo} (${data.reference}) to you.\n${data.summary}`,
     entityType: "shipment",
@@ -361,7 +383,7 @@ export function buildShipDateAlert(
   return {
     type: "ship_date_alert",
     channel: "email",
-    ...to(owner),
+    ...toStaff(owner),
     subject: `${data.orderNo} may miss its promised ship date (${formatDate(data.promisedShipDate)})`,
     body:
       `${data.orderNo} for ${data.customerName} is promised to ship on ${formatDate(data.promisedShipDate)} and is still "${data.statusLabel}".\n` +

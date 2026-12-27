@@ -2,6 +2,7 @@
 // Who calls it: "Review and confirm" on the payment board; a confirmed proof-of-payment document leads here.
 // To extend: the page shows evidence and takes Finance's decision. It never decides anything by itself.
 import Link from "next/link";
+import { canOpen } from "@/domain/access";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { oneParam, toHighlights } from "@/app/_lib/highlights";
@@ -23,12 +24,12 @@ import { getPaymentDetail, type PaymentDetail } from "@/services/payments";
 import { confirmPaidAction, draftReminderAction, editProofAction, rewordReminderAction, sendReminderAction } from "../actions";
 
 const PROOF_FIELDS = DOCUMENT_SPECS.proof_of_payment.fields;
-const PAYMENT_ACTIONS = new Set(["proof_matched", "proof_linked", "payment_confirmed", "payment_reminder_drafted", "payment_reminder_sent", "export_approved", "flag_override"]);
+const PAYMENT_ACTIONS = new Set(["proof_matched", "proof_linked", "payment_confirmed", "payment_review_required", "pi_recorded", "payment_reminder_drafted", "payment_reminder_sent", "export_approved", "flag_override"]);
 
 export default async function PaymentPage(props: PageProps<"/payments/[orderNo]">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requireArea("payments");
+  const member = await requireArea("payments");
   const deps = await getDeps();
 
   let detail: PaymentDetail;
@@ -39,11 +40,14 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
     throw error;
   }
   const { order, state, proofs, invoice } = detail;
-  const isFinance = persona.role === "finance";
+  const isFinance = member.role === "finance";
+  const showProofPdf = isFinance && canOpen(member, "inbox", deps.config.roleAccess);
   const selectedField = oneParam(searchParams.field);
   const shownProof = proofs.find((proof) => proof.proof.id === oneParam(searchParams.proof)) ?? proofs[0];
   const timeline = (await listOrderTimeline(deps, orderNo)).filter((entry) => PAYMENT_ACTIONS.has(entry.action));
   const paid = state.status === "paid";
+  const revised = state.status === "review_required";
+  const open = order.status === "open";
 
   return (
     <>
@@ -57,11 +61,11 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
 
       <div className="split">
         <div className="split-left">
-          {shownProof ? (
+          {shownProof && showProofPdf ? (
             <PdfViewer fileUrl={`/api/documents/${shownProof.document.id}/file`} highlights={toHighlights(shownProof.fields)} selectedKey={selectedField} />
           ) : (
             <div className="card">
-              <h2>No proof of payment yet</h2>
+              <h2>{shownProof ? "Viewing the PDF requires Finance inbox access" : "No proof of payment yet"}</h2>
             </div>
           )}
         </div>
@@ -77,7 +81,7 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                     <td className="mono">{invoice.piNumber}</td>
                   </tr>
                   <tr>
-                    <td className="muted">Amount due</td>
+                    <td className="muted">Invoice total</td>
                     <td>
                       <strong data-testid="pi-amount">
                         {invoice.currency} {displayMoney(invoice.amount)}
@@ -86,7 +90,7 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                   </tr>
                   <tr>
                     <td className="muted">Issued</td>
-                    <td>{formatDateTime(order.piIssuedAt)}</td>
+                    <td>{formatDateTime(order.piIssuedAt, deps.config.timeZone)}</td>
                   </tr>
                   <tr>
                     <td className="muted">Terms</td>
@@ -110,13 +114,14 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <h2 style={{ margin: 0 }}>Proof: {proof.document.fileName}</h2>
                 <span className={proof.match.result === "exact" ? "badge badge-ok" : "badge badge-warning"} data-testid="match-result">
-                  {proof.summary}
+                  {proof.proof.lockedAt ? "Evidence from the earlier payment" : proof.summary}
                 </span>
               </div>
               <p className="muted small">
-                Received {formatDateTime(proof.document.receivedAt)} by {proof.document.channel}
+                {proof.document.readerNote && <span>{proof.document.readerNote} </span>}
+                Received {formatDateTime(proof.document.receivedAt, deps.config.timeZone)} by {proof.document.channel}
                 {proof.proof.linkedBy ? ` · linked to this order by ${proof.proof.linkedBy}` : " · matched by its reference"}
-                {proofs.length > 1 ? (
+                {showProofPdf && proofs.length > 1 ? (
                   <>
                     {" · "}
                     <Link href={`/payments/${orderNo}?proof=${proof.proof.id}`}>show this PDF</Link>
@@ -131,7 +136,7 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                         {field.label}
                       </td>
                       <td>
-                        {proof.fields.some((candidate) => candidate.key === field.key && candidate.bbox) ? (
+                        {showProofPdf && proof.fields.some((candidate) => candidate.key === field.key && candidate.bbox) ? (
                           <Link className="field-link" href={`/payments/${orderNo}?proof=${proof.proof.id}&field=${field.key}`} scroll={false}>
                             {proof.values[field.key] ?? "empty"}
                           </Link>
@@ -143,10 +148,10 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                   ))}
                 </tbody>
               </table>
-              {proof.flags.map((flag) => (
-                <FlagCard key={flag.fingerprint} flag={flag} />
+              {!proof.proof.lockedAt && proof.flags.map((flag) => (
+                <FlagCard timeZone={deps.config.timeZone} key={flag.fingerprint} flag={flag} />
               ))}
-              {isFinance && !paid ? (
+              {isFinance && open && !paid && !proof.proof.lockedAt ? (
                 <details style={{ marginTop: 8 }}>
                   <summary>Correct what was read from this proof</summary>
                   <form action={editProofAction} className="row" style={{ marginTop: 8, alignItems: "flex-end" }}>
@@ -175,14 +180,22 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
             {paid ? (
               <div className="stack">
                 <div className="notice notice-success">
-                  Payment confirmed by {order.paymentConfirmedBy} on {formatDateTime(order.paymentConfirmedAt)}. The warehouse was notified.
+                  Payment confirmed by {order.paymentConfirmedBy} on {formatDateTime(order.paymentConfirmedAt, deps.config.timeZone)}. The warehouse was notified.
                 </div>
                 {order.paymentConfirmNote ? <p>Reason given: {order.paymentConfirmNote}</p> : null}
               </div>
+            ) : !open ? (
+              <p>This order was cancelled. Payment review is closed.</p>
             ) : invoice ? (
               <form action={confirmPaidAction} className="stack">
+                <input type="hidden" name="reviewId" value={detail.reviewId} />
                 <input type="hidden" name="orderNo" value={orderNo} />
-                {detail.needsReason ? (
+                {revised ? (
+                  <div className="notice notice-warning">
+                    The invoice changed after payment. Compare the earlier confirmation in the history with this invoice.
+                    Explain how the full revised amount was settled. Packing and customer reminders are on hold.
+                  </div>
+                ) : detail.needsReason ? (
                   <div className="notice notice-warning">
                     {proofs.length === 0
                       ? "There is no proof of payment for this order. To confirm anyway, say how you know the money arrived."
@@ -191,17 +204,17 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                 ) : null}
                 <div className="field">
                   <label htmlFor="reason">{detail.needsReason ? "Reason (required)" : "Note (optional)"}</label>
-                  <textarea id="reason" name="reason" placeholder={detail.needsReason ? "For example: bank charges of 38.40 deducted by the remitting bank, accepted" : "For example: seen on the bank statement of 16 Nov"} />
+                  <textarea id="reason" name="reason" placeholder={revised ? "How did you reconcile the revised invoice?" : detail.needsReason ? "For example: bank charges of 38.40 deducted by the remitting bank, accepted" : "For example: seen on the bank statement of 16 Nov"} />
                 </div>
                 <button className="btn" type="submit" disabled={!isFinance} data-testid="confirm-paid">
-                  Confirm paid as {persona.name}
+                  {revised ? "Confirm revised payment" : "Confirm paid"} as {member.name}
                 </button>
-                {!isFinance ? <p className="muted small">Only Finance can confirm a payment. You are signed in as {persona.name}.</p> : null}
+                {!isFinance ? <p className="muted small">Only Finance can confirm a payment. You are signed in as {member.name}.</p> : null}
               </form>
             ) : null}
           </div>
 
-          {invoice && !paid ? (
+          {invoice && open && !paid && !revised ? (
             <div className="card" data-testid="reminders-card">
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <h2 style={{ margin: 0 }}>Payment reminders to the customer</h2>
@@ -220,7 +233,7 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                     <input type="hidden" name="messageId" value={message.id} />
                     <span className="badge badge-warning">Draft: review before sending</span>
                     <div className="muted small">
-                      To {message.toName} ({message.toAddress}), drafted {formatDateTime(message.createdAt)}
+                      To {message.toName} ({message.toAddress}), drafted {formatDateTime(message.createdAt, deps.config.timeZone)}
                     </div>
                     <div className="field">
                       <label htmlFor={`subject-${message.id}`}>Subject</label>
@@ -239,14 +252,14 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
                           Reword with the LLM
                         </button>
                       ) : (
-                        <span className="muted small">Rewording by an LLM is available when EXTRACTOR=llm. The wording here is the fixed template.</span>
+                        <span className="muted small">AI rewriting is off. You can still edit this reminder before sending.</span>
                       )}
                     </div>
                   </form>
                 ) : (
                   <details key={message.id} style={{ marginTop: 12 }}>
                     <summary>
-                      <span className="badge badge-ok">Sent</span> {message.subject} · {formatDateTime(message.sentAt)} by {message.sentBy}
+                      <span className="badge badge-ok">Sent</span> {message.subject} · {formatDateTime(message.sentAt, deps.config.timeZone)} by {message.sentBy}
                     </summary>
                     <div className="card" style={{ marginTop: 8 }}>
                       <MessageBody text={message.body} />
@@ -259,7 +272,7 @@ export default async function PaymentPage(props: PageProps<"/payments/[orderNo]"
 
           <div className="card">
             <h2>Payment history</h2>
-            <Timeline entries={timeline} />
+            <Timeline timeZone={deps.config.timeZone} entries={timeline} />
           </div>
         </div>
       </div>

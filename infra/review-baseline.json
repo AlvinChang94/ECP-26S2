@@ -1,0 +1,281 @@
+{
+  "govern-usage": {
+    "choices": [
+      "cost_govern_usage_goal_target",
+      "cost_govern_usage_controls"
+    ],
+    "owner": "Platform",
+    "week": 17,
+    "evidence": "The monthly target is $25 in credits. Free Plan checks, a $30 budget and a timed stop protect rehearsals.",
+    "action": "Compare actual and forecast spend with the target after each rehearsal.",
+    "source": "docs/AWS_POC_PLAN.md"
+  },
+  "monitor-usage": {
+    "choices": [
+      "cost_monitor_usage_config_tools"
+    ],
+    "owner": "Platform",
+    "week": 18,
+    "evidence": "AWS Budgets has thresholds for 80% actual and 100% forecast use.",
+    "action": "Confirm notification delivery and allocate usage to subsystems.",
+    "source": "infra/orderflow.yaml"
+  },
+  "type-size-number-resources": {
+    "choices": [
+      "cost_type_size_number_resources_cost_modeling",
+      "cost_type_size_number_resources_shared"
+    ],
+    "owner": "Platform",
+    "week": 18,
+    "evidence": "The operating-hours model compares scheduled and continuous operation. Web and worker share one EC2 host.",
+    "action": "Measure memory pressure with concurrent PDF reviews before changing capacity.",
+    "source": "docs/AWS_POC_PLAN.md"
+  },
+  "manage-demand-resources": {
+    "choices": [
+      "cost_manage_demand_resources_buffer_throttle"
+    ],
+    "owner": "Backend",
+    "week": 18,
+    "evidence": "SQS buffers document signals and one worker consumes a bounded batch.",
+    "action": "Measure queue age during bursts and after overnight stops.",
+    "source": "src/services/worker.ts"
+  },
+  "observability": {
+    "choices": [
+      "ops_observability_identify_kpis"
+    ],
+    "owner": "Operations",
+    "week": 17,
+    "evidence": "The assessment defines latency, correction and cost measures. Controller logs show both transitions.",
+    "action": "Add correlated request, worker and dependency metrics with redaction.",
+    "source": "docs/AWS_POC_PLAN.md"
+  },
+  "dev-integ": {
+    "choices": [
+      "ops_dev_integ_version_control",
+      "ops_dev_integ_test_val_chg",
+      "ops_dev_integ_conf_mgmt_sys",
+      "ops_dev_integ_build_mgmt_sys",
+      "ops_dev_integ_code_quality",
+      "ops_dev_integ_multi_env"
+    ],
+    "owner": "Release",
+    "week": 17,
+    "evidence": "Git, type checking, lint, automated tests, CloudFormation and SSM support local testing and an isolated AWS rehearsal.",
+    "action": "Prove a protected deployment from a reviewed revision and document patch ownership.",
+    "source": ".github/workflows/ci.yml"
+  },
+  "mit-deploy-risks": {
+    "choices": [
+      "ops_mit_deploy_risks_plan_for_unsucessful_changes",
+      "ops_mit_deploy_risks_test_val_chg"
+    ],
+    "owner": "Release",
+    "week": 17,
+    "evidence": "The release procedure retains the prior build and checks service readiness. A second installation passed on EC2.",
+    "action": "Rehearse a failed installation and a schema-compatible rollback.",
+    "source": "infra/publish.py"
+  },
+  "ready-to-support": {
+    "choices": [
+      "ops_ready_to_support_use_runbooks",
+      "ops_ready_to_support_informed_deploy_decisions"
+    ],
+    "owner": "Operations",
+    "week": 17,
+    "evidence": "The operator runbook covers start, health and stop. Plans refuse destructive infrastructure changes.",
+    "action": "Have a second operator follow the runbook and investigate a failed job.",
+    "source": "docs/AWS_DEPLOY.md"
+  },
+  "performing-architecture": {
+    "choices": [
+      "perf_architecture_understand_cloud_services_and_features",
+      "perf_architecture_evaluate_trade_offs",
+      "perf_architecture_guidance_architecture_patterns_best_practices",
+      "perf_architecture_factor_cost_into_architectural_decisions"
+    ],
+    "owner": "Platform",
+    "week": 18,
+    "evidence": "The plan weighs managed services, cost and availability against short Singapore assessments using AWS guidance.",
+    "action": "Benchmark the constrained host with an agreed workload.",
+    "source": "docs/AWS_POC_PLAN.md"
+  },
+  "data-management": {
+    "choices": [
+      "perf_data_use_purpose_built_data_store",
+      "perf_data_implement_strategies_to_improve_query_performance",
+      "perf_data_access_patterns_caching"
+    ],
+    "owner": "Backend",
+    "week": 18,
+    "evidence": "RDS stores transactional state and S3 stores PDFs. Batched reads and a cached reference snapshot reduce repeated queries.",
+    "action": "Measure query counts and tail latency on larger synthetic data.",
+    "source": "src/adapters/navision/storedGateway.ts"
+  },
+  "manage-service-limits": {
+    "choices": [
+      "rel_manage_service_limits_aware_quotas_and_constraints",
+      "rel_manage_service_limits_aware_fixed_limits"
+    ],
+    "owner": "Platform",
+    "week": 17,
+    "evidence": "A zero daily Bedrock token quota prevented live inference. Local extraction and human review remain available.",
+    "action": "Add an automated quota preflight and record headroom before enabling AI.",
+    "source": "src/services/processing.ts"
+  },
+  "prevent-interaction-failure": {
+    "choices": [
+      "rel_prevent_interaction_failure_identify",
+      "rel_prevent_interaction_failure_loosely_coupled_system",
+      "rel_prevent_interaction_failure_idempotent"
+    ],
+    "owner": "Backend",
+    "week": 17,
+    "evidence": "Committed work, SQS signals and idempotency keys decouple processing. Replaying an arrival left the received quantity unchanged.",
+    "action": "Exercise duplicate and delayed signals during worker interruption.",
+    "source": "src/services/worker.ts"
+  },
+  "mitigate-interaction-failure": {
+    "choices": [
+      "rel_mitigate_interaction_failure_graceful_degradation",
+      "rel_mitigate_interaction_failure_limit_retries"
+    ],
+    "owner": "Backend",
+    "week": 17,
+    "evidence": "PDF review survives model throttling. Reader leases limit repeated attempts and uncertain sends require review.",
+    "action": "Rehearse queue outages and measure the time to clear a backlog.",
+    "source": "src/services/worker.ts"
+  },
+  "backing-up-data": {
+    "choices": [
+      "rel_backing_up_data_secured_backups_data",
+      "rel_backing_up_data_automated_backups_data"
+    ],
+    "owner": "Data",
+    "week": 17,
+    "evidence": "Private encrypted RDS has one day of automatic backups. Both S3 buckets have versioning.",
+    "action": "Restore an isolated snapshot, check referenced PDF versions and time the recovery.",
+    "source": "infra/orderflow.yaml"
+  },
+  "withstand-component-failures": {
+    "choices": [
+      "rel_withstand_component_failures_no"
+    ],
+    "owner": "Platform",
+    "week": 18,
+    "evidence": "EC2 host recovery and database power synchronization cover specific failures. One host and Single-AZ MySQL remain single points of failure.",
+    "action": "Define an outage target and test failure detection and recovery across the full path.",
+    "source": "infra/db-sync.yaml"
+  },
+  "identities": {
+    "choices": [
+      "sec_identities_enforce_mechanisms",
+      "sec_identities_identity_provider",
+      "sec_identities_groups_attributes"
+    ],
+    "owner": "Security",
+    "week": 17,
+    "evidence": "Invite-only Cognito requires authenticator MFA. Group and subject checks distinguish seven staff across six roles.",
+    "action": "Review stale credentials and demonstrate staff offboarding.",
+    "source": "infra/identity.yaml"
+  },
+  "permissions": {
+    "choices": [
+      "sec_permissions_define"
+    ],
+    "owner": "Security",
+    "week": 17,
+    "evidence": "Server policies bind actions to staff role, subject and assigned record. Cross-role document denials passed.",
+    "action": "Separate release and runtime privileges and reassess the CI role.",
+    "source": "src/services/identity.ts"
+  },
+  "network-protection": {
+    "choices": [
+      "sec_network_protection_create_layers",
+      "sec_network_protection_layered"
+    ],
+    "owner": "Security",
+    "week": 17,
+    "evidence": "Security groups restrict database ingress to the app. The assessment uses Session Manager for private access.",
+    "action": "Review outbound access and verify traffic diagnostics.",
+    "source": "infra/orderflow.yaml"
+  },
+  "protect-data-rest": {
+    "choices": [
+      "sec_protect_data_rest_encrypt",
+      "sec_protect_data_rest_automate_protection",
+      "sec_protect_data_rest_access_control"
+    ],
+    "owner": "Security",
+    "week": 17,
+    "evidence": "Encrypted EBS and RDS protect local and relational data. Versioned private S3 buckets block public access.",
+    "action": "Test access to archived versions under the narrower runtime role.",
+    "source": "infra/orderflow.yaml"
+  },
+  "protect-data-transit": {
+    "choices": [
+      "sec_protect_data_transit_encrypt",
+      "sec_protect_data_transit_authentication"
+    ],
+    "owner": "Security",
+    "week": 18,
+    "evidence": "The private tunnel protects the browser session to the host. MySQL requires TLS and S3 policies reject insecure transport.",
+    "action": "Verify a trusted HTTPS origin and mobile redirects before external access.",
+    "source": "infra/orderflow.yaml"
+  },
+  "application-security": {
+    "choices": [
+      "sec_appsec_deploy_software_programmatically"
+    ],
+    "owner": "Release",
+    "week": 18,
+    "evidence": "The release tool installs a pinned archive. Automated access tests ran locally.",
+    "action": "Require security tests in the protected deployment workflow and review its permissions.",
+    "source": "infra/publish.py"
+  },
+  "sus_user": {
+    "choices": [
+      "sus_sus_user_a7"
+    ],
+    "owner": "Operations",
+    "week": 18,
+    "evidence": "SQS buffers processing while timed sessions and reconciliation stop idle compute.",
+    "action": "Record idle hours, including automatic RDS restarts.",
+    "source": "infra/db-sync.yaml"
+  },
+  "sus_software": {
+    "choices": [
+      "sus_sus_software_a2",
+      "sus_sus_software_a4",
+      "sus_sus_software_a6"
+    ],
+    "owner": "Backend",
+    "week": 18,
+    "evidence": "Asynchronous reading bounds OCR work. Batched data access avoids repeated reads per order.",
+    "action": "Compare CPU time and query counts per document across releases.",
+    "source": "src/services/processing.ts"
+  },
+  "sus_data": {
+    "choices": [
+      "sus_sus_data_a3",
+      "sus_sus_data_a4",
+      "sus_sus_data_a7"
+    ],
+    "owner": "Data",
+    "week": 19,
+    "evidence": "S3 serves shared evidence. Lifecycle rules expire older unpinned versions in specific prefixes and preserve assessment references.",
+    "action": "Inventory unreferenced versions and agree a deletion period before removal.",
+    "source": "infra/orderflow.yaml"
+  },
+  "sus_hardware": {
+    "choices": [
+      "sus_sus_hardware_a4"
+    ],
+    "owner": "Platform",
+    "week": 19,
+    "evidence": "Managed RDS, S3, SQS and Cognito handle storage, buffering and identity.",
+    "action": "Compare utilization with operating hours and document further reductions.",
+    "source": "infra/work.yaml"
+  }
+}

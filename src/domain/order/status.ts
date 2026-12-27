@@ -4,7 +4,7 @@
 import type { Flag } from "../flags";
 import type { PaymentStatus } from "../payment/status";
 import { REQUIRED_DOCUMENTS, type ShipmentStatus } from "../shipment/assess";
-import { addDays, endOfBusinessDay, formatDate, startOfBusinessDay } from "../time";
+import { shiftDate, endOfBusinessDay, formatDate, startOfBusinessDay } from "../time";
 
 export type OrderStatus = "in_review" | "blocked" | "awaiting_payment" | "waiting_stock" | "ready_to_ship" | "partly_shipped" | "shipped" | "cancelled";
 
@@ -35,7 +35,7 @@ export type OrderState = {
   poNumber: string | null;
   customerName: string | null;
   cancelled: boolean;
-  /** Story 2: an approved export exists, so the order is in Navision and its PI was issued. */
+  /** Story 2: an approved export exists and its PI was issued. */
   exported: boolean;
   /** Story 2: a newer PO document from the customer is waiting for review on an already exported order. */
   pendingChange: "amendment" | "cancellation" | null;
@@ -81,6 +81,7 @@ export type OrderStatusResult = {
 export type OrderStatusSettings = {
   /** An order that is still not ready this many days before its promised ship date is "at risk". */
   shipDateAlertDays: number;
+  timeZone?: string;
 };
 
 export const DEFAULT_ORDER_STATUS_SETTINGS: OrderStatusSettings = { shipDateAlertDays: 2 };
@@ -151,7 +152,17 @@ function planSteps(state: OrderState, flags: OrderFlag[]): Step[] {
   }
 
   // Story 4: advance payment has not been confirmed by Finance.
-  if (state.paymentTerms === "advance" && state.payment !== "paid") {
+  if (state.payment === "review_required") {
+    steps.push({
+      status: "awaiting_payment",
+      task: {
+        title: `Reconcile the earlier payment with ${state.piNumber ?? "the revised invoice"}`,
+        assignee: people.finance,
+        href: `/payments/${state.orderNo}`,
+      },
+      reason: "The invoice changed after Finance confirmed payment. Check the payment before releasing any remaining units.",
+    });
+  } else if (state.paymentTerms === "advance" && state.payment !== "paid") {
     const pi = state.piNumber ?? "the proforma invoice";
     const proofIn = state.payment === "proof_received";
     steps.push({
@@ -226,11 +237,11 @@ function riskOf(state: OrderState, status: OrderStatus, now: Date, settings: Ord
   if (status === "cancelled" || status === "shipped") return { shipRisk: "none", shipRiskNote: null };
   if (!state.promisedShipDate) return { shipRisk: "none", shipRiskNote: "No promised ship date has been set yet." };
   const date = formatDate(state.promisedShipDate);
-  if (now.getTime() >= endOfBusinessDay(state.promisedShipDate).getTime()) {
+  if (now.getTime() >= endOfBusinessDay(state.promisedShipDate, settings.timeZone).getTime()) {
     return { shipRisk: "late", shipRiskNote: `The promised ship date ${date} has passed and the order has not fully shipped.` };
   }
   if (status === "blocked") return { shipRisk: "at_risk", shipRiskNote: `The order is blocked and is promised to ship on ${date}.` };
-  const windowStart = addDays(startOfBusinessDay(state.promisedShipDate), -settings.shipDateAlertDays);
+  const windowStart = startOfBusinessDay(shiftDate(state.promisedShipDate, -settings.shipDateAlertDays), settings.timeZone);
   if (status !== "ready_to_ship" && now.getTime() >= windowStart.getTime()) {
     return { shipRisk: "at_risk", shipRiskNote: `Promised to ship on ${date} and still "${ORDER_STATUS_LABELS[status]}".` };
   }
@@ -252,7 +263,7 @@ export function deriveOrderStatus(
   }
   // Shipped in full. One exception: goods released before an advance payment (it happens: the samples show it) keep the
   // order open as "Awaiting payment" with Finance as owner, so the money is still followed up. Nothing is blocked.
-  const shippedBeforePayment = state.paymentTerms === "advance" && state.payment !== "paid";
+  const shippedBeforePayment = state.payment === "review_required" || (state.paymentTerms === "advance" && state.payment !== "paid");
   if (state.fulfilment?.state === "complete" && !shippedBeforePayment) {
     return { status: "shipped", label: ORDER_STATUS_LABELS.shipped, owner: null, blockerReason: null, nextAction: "None: every unit has been delivered.", shipRisk: "none", shipRiskNote: null, tasks: [] };
   }
@@ -304,6 +315,10 @@ export function customerUpdate(state: OrderState, result: OrderStatusResult, fla
       line = `We have received ${po} and are checking it.`;
       break;
     case "awaiting_payment":
+      if (state.payment === "review_required") {
+        line = `We are checking your earlier payment against revised invoice ${pi}.`;
+        break;
+      }
       line =
         state.payment === "proof_received"
           ? `We have received your proof of payment for ${pi} and are confirming it with our bank.`

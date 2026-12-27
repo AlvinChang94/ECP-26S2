@@ -1,5 +1,7 @@
 # Architecture on AWS
 
+> For the current cloud deployment, use [Week 16 architecture and verification](WEEK16.md) and the [operator runbook](AWS_DEPLOY.md). The notes below describe earlier demonstration builds.
+
 How OrderFlow runs on AWS, why it is built this way, and how it lines up with the six pillars of the AWS Well-Architected Framework. The template is [infra/orderflow.yaml](../infra/orderflow.yaml); how to deploy it is in [AWS_DEPLOY.md](AWS_DEPLOY.md).
 
 ## The picture
@@ -48,7 +50,7 @@ flowchart LR
 
 | Pillar | What we do | What a production version would add |
 |---|---|---|
-| **Operational excellence** | Everything is code: one CloudFormation template, server setup in a versioned script ([infra/ec2/setup.sh](../infra/ec2/setup.sh)), CI on every push (typecheck, lint, about 600 tests, golden test, end-to-end tests, `cfn-lint`), deploy from GitHub after all checks pass. The stack only completes when the app answers (CreationPolicy). Logs in `journalctl` and the setup log; every scheduled run in Run Command history; the audit log and Outbox show what the app did and whether each email was accepted. | CloudWatch Logs agent and dashboards; alarms on errors; runbooks. |
+| **Operational excellence** | Everything is code: one CloudFormation template, server setup in a versioned script (`infra/ec2/setup.sh` (retired)), CI on every push (typecheck, lint, about 600 tests, golden test, end-to-end tests, `cfn-lint`), deploy from GitHub after all checks pass. The stack only completes when the app answers (CreationPolicy). Logs in `journalctl` and the setup log; every scheduled run in Run Command history; the audit log and Outbox show what the app did and whether each email was accepted. | CloudWatch Logs agent and dashboards; alarms on errors; runbooks. |
 | **Security** | No AWS keys anywhere: the server uses an IAM role with only the S3, SES and Secrets Manager actions it needs; GitHub deploys through a short-lived OIDC role. Database in private subnets with no internet route, reachable only from the app's security group, TLS required (`require_secure_transport`) and the certificate checked. S3: all public access blocked, non-TLS requests denied, encrypted. EBS and RDS encrypted. IMDSv2 required. No SSH: Session Manager only. Port 3000 open only to `AllowedCidr`. Approval links signed, single-use and expiring (story 3). SES sends only to the verified demo inbox. | Real sign-in with Cognito (the persona picker is not authentication), HTTPS through a load balancer with an ACM certificate, AWS WAF, GuardDuty. |
 | **Reliability** | RDS automated backups (`DbBackupRetentionDays`: 1 day on the AWS free plan, 7 or more on a paid plan) and a snapshot on delete; S3 versioning (deleted or overwritten PDFs recoverable for 30 days); the app restarts by itself (systemd) and the server is moved to healthy hardware by a CloudWatch recovery alarm; a fixed Elastic IP keeps links working after a restart; an email that SES refuses is recorded, never lost, and does not stop the work that sent it; the database and subnets span two AZs, ready for Multi-AZ. | `DbMultiAz=true` (one parameter); two app servers behind a load balancer in an Auto Scaling group. |
 | **Performance efficiency** | Sized to the load: a few staff and tens of orders a day. Burstable instances (t3, t4g Graviton for RDS), gp3 storage, connection pool of 5. The heavy work (reading PDFs) happens once per document and the result is stored. | Measure with CloudWatch before resizing; CloudFront for static files. |
@@ -57,7 +59,7 @@ flowchart LR
 
 ## Known limits of this version
 
-- **One app server.** If it is rebuilt, the demo data lives on in RDS and S3, but the `data/navision` files (the Navision stand-in) and the export folder are on its disk. A real Navision connection replaces those ([NAVISION_ADAPTER.md](NAVISION_ADAPTER.md)).
+- **One app server.** RDS holds the pinned reference snapshot and the ledger of approved exports. S3 holds the exact file versions. Rebuilding the app server keeps that [handoff history](NAVISION_ADAPTER.md) intact.
 - **HTTP, not HTTPS**, and no real login. Acceptable for a demo limited to one IP address; not for real users.
 - **SES sandbox:** every email goes to `DemoInbox`. Leaving the sandbox needs a request to AWS and real recipient addresses.
 - Stories 5 and 6 use RDS for order and shipment records, S3 for shipping PDFs, EventBridge Scheduler for deadline checks, and SES for email alerts. Textract and Bedrock for reading documents, Cognito for sign-in, and SNS for a team channel are planned. [AWS service mapping](AWS_MAPPING.md)

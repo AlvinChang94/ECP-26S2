@@ -22,7 +22,10 @@ export const ItemSchema = z.object({
   // The vendor's code for the item (Navision item card: "Vendor Item No."), when it differs from Spectra's.
   vendorItemNo: z.string().min(1).nullable().optional(),
 });
-export const ItemsFileSchema = z.object({ _note: note, items: z.array(ItemSchema) });
+export const ItemsFileSchema = z.object({
+  _note: note,
+  items: z.array(ItemSchema).refine(items => new Set(items.map(item => item.itemNo)).size === items.length, "Duplicate item number"),
+});
 
 export const CustomerSchema = z.object({
   customerNo: z.string().min(1),
@@ -70,12 +73,16 @@ export const PurchaseOrderSchema = z.object({
 export const PurchaseOrdersFileSchema = z.object({ _note: note, purchaseOrders: z.array(PurchaseOrderSchema) });
 
 export const GoodsReceiptSchema = z.object({
-  grNo: z.string().min(1),
+  grNo: z.string().min(1).refine(id => id.trim() === id, "Invalid receipt number"),
   poNumber: z.string().min(1),
-  receivedAt: z.string(),
+  receivedAt: z.iso.datetime({ offset: true }),
   lines: z.array(z.object({ itemNo: z.string(), receivedQty: quantity })),
 });
-export const GoodsReceiptsFileSchema = z.object({ _note: note, goodsReceipts: z.array(GoodsReceiptSchema) });
+export const GoodsReceiptsFileSchema = z.object({
+  _note: note,
+  goodsReceipts: z.array(GoodsReceiptSchema).refine(
+    rows => new Set(rows.map(row => row.grNo)).size === rows.length, "Duplicate receipt number"),
+});
 
 export const StaffMemberSchema = z.object({
   id: z.string().min(1),

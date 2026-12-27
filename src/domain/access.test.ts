@@ -2,29 +2,28 @@
 // Who calls it: `npm test` (Vitest).
 // To extend: when a role gains or loses an area, change the expectation here in the same commit, so the change is deliberate.
 import { describe, expect, it } from "vitest";
-import { AREAS, type Area, areaForPath, areasFor, canActOnShipment, canOpen, canOpenPath, HOME_PATHS, seesAllMessages } from "./access";
+import { AREAS, type Area, areaForPath, areasFor, canActOnShipment, canOpen, canOpenPath, HOME_PATHS } from "./access";
 import type { StaffRole } from "./navision";
 
 const ROLES: StaffRole[] = ["sales", "product_manager", "approver", "finance", "purchase", "admin"];
 
 describe("least privilege: areas per role", () => {
   it.each<[StaffRole, Area[]]>([
-    ["sales", ["orders", "poReview", "inbox", "aliases", "shipments", "outbox", "navision"]],
-    ["product_manager", ["orders", "spr", "outbox", "navision"]],
+    ["sales", ["orders", "poReview", "inbox", "aliases", "shipments", "outbox"]],
+    ["product_manager", ["orders", "spr", "outbox"]],
     ["approver", ["spr", "outbox"]],
-    ["finance", ["orders", "inbox", "payments", "outbox", "navision"]],
-    ["purchase", ["orders", "inbox", "spr", "shipments", "outbox", "navision"]],
-    ["admin", ["outbox", "audit", "navision", "settings"]],
+    ["finance", ["orders", "inbox", "payments", "outbox"]],
+    ["purchase", ["orders", "inbox", "spr", "shipments", "outbox"]],
+    ["admin", ["outbox", "audit", "settings"]],
   ])("%s uses exactly %j", (role, areas) => {
     expect([...areasFor(role)].sort()).toEqual([...areas].sort());
     for (const area of Object.keys(AREAS) as Area[]) expect(canOpen(role, area)).toBe(areas.includes(area));
   });
 
-  it("only the IT administrator changes settings, reads the full audit log and sees every message", () => {
+  it("only the IT administrator changes settings and reads the audit log", () => {
     for (const role of ROLES) {
       expect(canOpen(role, "settings")).toBe(role === "admin");
       expect(canOpen(role, "audit")).toBe(role === "admin");
-      expect(seesAllMessages(role)).toBe(role === "admin");
     }
   });
 

@@ -21,7 +21,8 @@ export type NavItem = {
 };
 
 export type NavCustomer = {
-  customerNo: string;
+  /** Null for a locally approved card until an ERP reference supplies its number. */
+  customerNo: string | null;
   name: string;
   address: string;
   country: string;
@@ -78,15 +79,23 @@ export type NavGoodsReceipt = {
   lines: { itemNo: string; receivedQty: number }[];
 };
 
-/** The five roles from the deck, plus "admin": the IT administrator persona the team added (DECISIONS 57), who manages system settings only. */
+/** Fixed workflow rules shared by the configurable OrderFlow roles. */
 export type StaffRole = "sales" | "product_manager" | "approver" | "finance" | "purchase" | "admin";
 
 export type StaffMember = {
   id: string;
   name: string;
   role: StaffRole;
+  roleId?: string;
+  roleName?: string;
   email: string;
 };
+
+/** Enrolled identities carry a role ID for grants and a separate workflow for business rules. */
+export function staffMember(row: { staffId: string; name: string; email: string; role: string; accessRole: { name: string; workflow: string } }): StaffMember {
+  return { id: row.staffId, name: row.name, role: row.accessRole.workflow as StaffRole,
+    roleId: row.role, roleName: row.accessRole.name, email: row.email };
+}
 
 /** Planned leave of a staff member. Dates are YYYY-MM-DD and inclusive. */
 export type LeavePeriod = { staffId: string; from: string; to: string };

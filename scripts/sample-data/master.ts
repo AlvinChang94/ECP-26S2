@@ -48,7 +48,7 @@ export const ITEMS: SampleItem[] = [
   { itemNo: "TC-LBL4", description: "Label printer 4-inch", vendorId: "V004", price: "119.00", purchasePrice: "97.50", currency: "USD", stockQty: 25 },
 ];
 
-export const CUSTOMERS: NavCustomer[] = [
+export const CUSTOMERS: (NavCustomer & { customerNo: string })[] = [
   { customerNo: "C0001", name: "Lanka Tech Pte Ltd", address: "Unit 4, 21 Sample Street, Colombo", country: "Sri Lanka", email: "orders@lankatech.example", paymentTerms: "advance", currency: "USD" },
   { customerNo: "C0002", name: "Dubai Dist LLC", address: "Warehouse 9, Example Free Zone, Dubai", country: "United Arab Emirates", email: "purchasing@dubaidist.example", paymentTerms: "advance", currency: "USD" },
   { customerNo: "C0003", name: "Dhaka IT Solutions", address: "Level 3, 88 Sample Avenue, Dhaka", country: "Bangladesh", email: "buy@dhakait.example", paymentTerms: "advance", currency: "USD" },
@@ -95,7 +95,7 @@ export function itemByNo(itemNo: string): SampleItem {
   return item;
 }
 
-export function customerByName(name: string): NavCustomer {
+export function customerByName(name: string) {
   const customer = CUSTOMERS.find((candidate) => candidate.name === name);
   if (!customer) throw new Error(`Sample data refers to an unknown customer: ${name}`);
   return customer;

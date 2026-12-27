@@ -1,6 +1,6 @@
-// What: copies Spectra's private data pack (data/Sample data and data/spectra) to the private S3 bucket, so the AWS server can load the Spectra demo.
+// What: copies Spectra's private data pack (data/Sample data and data/spectra) to the private S3 bucket.
 // Who calls it: a team member on their laptop: `npm run pack:upload -- <bucket>` (the bucket is the stack output DataPackBucketName). AWS keys come from `aws configure`, never from .env.
-// To extend: the server side is infra/ec2/load-data-pack.sh, which mirrors the "pack/" prefix back into data/. Keep the two in step.
+// This archive is isolated from the synthetic AWS release.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     token = page.NextContinuationToken;
   } while (token);
   if (stale.length > 0) await s3.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: stale.map((Key) => ({ Key })) } }));
-  console.log(`${files.length} files uploaded to s3://${bucket}/${PREFIX} (${stale.length} old ones removed). On the server: orderflow-reset-demo.`);
+  console.log(`${files.length} files uploaded to s3://${bucket}/${PREFIX} (${stale.length} old ones removed).`);
 }
 
 main().catch((error) => {

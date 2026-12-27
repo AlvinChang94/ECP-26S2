@@ -6,7 +6,7 @@ import { displayMoney, formatMoney, marginPercent, toMoney } from "@/domain/mone
 import { formatDateTime } from "@/domain/time";
 import type { SprEvidence } from "@/services/spr";
 
-export function SprFacts({ spr }: { spr: SprRow }) {
+export function SprFacts({ timeZone, spr }: { timeZone: string; spr: SprRow }) {
   const total = formatMoney(toMoney(spr.unitPrice).times(spr.quantity));
   return (
     <table className="table">
@@ -66,7 +66,7 @@ export function SprFacts({ spr }: { spr: SprRow }) {
         <tr>
           <td className="muted">Requested by</td>
           <td>
-            {spr.requestedBy} on {formatDateTime(spr.createdAt)}
+            {spr.requestedBy} on {formatDateTime(spr.createdAt, timeZone)}
           </td>
         </tr>
         {spr.appealedAt ? (
@@ -75,7 +75,7 @@ export function SprFacts({ spr }: { spr: SprRow }) {
               <td className="muted">First rejection</td>
               <td data-testid="spr-first-rejection">
                 {spr.firstRejectedBy ?? "The approver"}
-                {spr.firstRejectedAt ? ` on ${formatDateTime(spr.firstRejectedAt)}` : ""}: {spr.firstRejectionRemarks ?? "(no remarks)"}
+                {spr.firstRejectedAt ? ` on ${formatDateTime(spr.firstRejectedAt, timeZone)}` : ""}: {spr.firstRejectionRemarks ?? "(no remarks)"}
               </td>
             </tr>
             <tr>
@@ -83,7 +83,7 @@ export function SprFacts({ spr }: { spr: SprRow }) {
               <td data-testid="spr-appeal-reason">
                 <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
                   <span>{spr.appealReason}</span>
-                  <span className="muted small nowrap">{formatDateTime(spr.appealedAt)}</span>
+                  <span className="muted small nowrap">{formatDateTime(spr.appealedAt, timeZone)}</span>
                 </div>
               </td>
             </tr>
@@ -94,7 +94,7 @@ export function SprFacts({ spr }: { spr: SprRow }) {
   );
 }
 
-export function SprEvidencePanel({ spr, evidence }: { spr: SprRow; evidence: SprEvidence | null }) {
+export function SprEvidencePanel({ timeZone, spr, evidence }: { timeZone: string; spr: SprRow; evidence: SprEvidence | null }) {
   if (!evidence) return <p className="muted">Evidence is captured when the SPR is submitted.</p>;
   // Stock can be unknown when Navision gave no figure; then no shortage is worked out.
   const shortBy = evidence.stockQty === null ? null : evidence.demandQty - evidence.stockQty;
@@ -168,7 +168,7 @@ export function SprEvidencePanel({ spr, evidence }: { spr: SprRow; evidence: Spr
           </table>
         </div>
       ) : null}
-      <p className="muted small">Figures as they were when the SPR was submitted ({formatDateTime(new Date(evidence.capturedAt))}).</p>
+      <p className="muted small">Figures as they were when the SPR was submitted ({formatDateTime(new Date(evidence.capturedAt), timeZone)}).</p>
     </div>
   );
 }

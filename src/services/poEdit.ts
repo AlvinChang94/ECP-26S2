@@ -2,7 +2,7 @@
 // Who calls it: the server actions of the PO review page; the seed and the KPI replay (as simulated staff).
 // To extend: every change must go through recordAudit() with who, old value and new value. Never update a value silently.
 import type { Actor } from "@/domain/audit";
-import { fieldLabel, findFieldSpec, lineIndexes, lineKey, normalizeInput, parseLineKey, undoTarget } from "@/domain/fields";
+import { fieldLabel, lineIndexes, lineKey, normalizeInput, parseLineKey, undoTarget } from "@/domain/fields";
 import { flagTitle, validateDecisionInput } from "@/domain/flags";
 import { aliasKey } from "@/domain/po/partMatch";
 import { recordAudit } from "./audit";
@@ -286,7 +286,7 @@ export async function proposeCustomerCard(deps: EditDeps, actor: Actor, input: C
     entityId: input.orderNo,
     orderNo: input.orderNo,
     newValue: JSON.stringify(card),
-    summary: `${actor.name} proposed a new customer card for "${card.name}". It is created in Navision only when the export is approved.`,
+    summary: `${actor.name} proposed a new customer card for "${card.name}". Approving the export saves a customer card file for Navision.`,
   });
 }
 
@@ -303,14 +303,4 @@ export async function withdrawCustomerCard(deps: EditDeps, actor: Actor, orderNo
     oldValue: review.version.customerCardJson,
     summary: `${actor.name} withdrew the proposed customer card.`,
   });
-}
-
-/** Which fields of the review have something to undo, for showing Undo buttons. */
-export function undoableFields(review: PoReview): string[] {
-  const fields = [...new Set(review.edits.map((edit) => edit.field))];
-  return fields.filter((field) => undoTarget(field, review.edits) !== null && findFieldSpecOrLine(review, field));
-}
-
-function findFieldSpecOrLine(review: PoReview, field: string): boolean {
-  return findFieldSpec(review.spec, field) !== null || parseLineKey(field)?.name === "removed";
 }

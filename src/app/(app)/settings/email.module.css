@@ -1,0 +1,14 @@
+.page { max-width: 1080px; }
+.page h2 { color: var(--navy); }
+.page p, .page small { display: block; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.page p { margin: 6px 0 16px; font-size: 14px; }
+.page small { font-size: 13px; }
+.page input, .page select { min-width: 0; width: 100%; min-height: 36px; }
+.addresses, .route { display: grid; gap: 18px; }
+.addresses { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 18px; }
+.status { display: flex; gap: 9px; margin-top: 6px; align-items: center; flex-wrap: wrap; }
+.route { grid-template-columns: 1fr 1.4fr 0.65fr; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); }
+.route:last-of-type { margin-bottom: 10px; }
+@media (max-width: 880px) {
+  .addresses, .route { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+}

@@ -3,14 +3,16 @@
 // To extend: time only moves when the test moves the fake clock, then runDueJobs() does what is due, exactly as the demo clock does.
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadConfig } from "@/adapters/config";
-import { buildDeps } from "@/services/deps";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveApplicationSettings, settingsOf, withApplicationSettings } from "@/services/applicationSettings";
 import { runDueJobs } from "@/services/jobs";
 import { listOutbox } from "@/services/outbox";
 import { appealSpr, createSpr, decideSpr, getSpr, latestApprovalTokenFromOutbox, listSprJobs, listSuggestedSprs, lookupPart, openApprovalLink, parseEvidence, resendApprovalLink, submitSpr, updateSprDraft } from "@/services/spr";
-import { captureCustomerPo } from "../helpers/flows";
-import { createWorkspace, PRIYA, PROJECT_ROOT, SAM, type TestWorkspace } from "../helpers/workspace";
+import { getFulfilment, recordDelivery } from "@/services/fulfilment";
+import { confirmDocumentType, ingestDocument } from "@/services/intake";
+import { editField } from "@/services/poEdit";
+import { captureCustomerPo, exportedOrder } from "../helpers/flows";
+import { createWorkspace, PRIYA, SAM, readDataFile, type TestWorkspace } from "../helpers/workspace";
 
 let workspace: TestWorkspace;
 beforeEach(() => {
@@ -56,7 +58,7 @@ describe("creating an SPR from a part number", () => {
       quantity: 40,
       reason: "Short by 40 on an open order",
       requestedBy: "Priya Nair",
-      sellPrice: null, // SHOW_MARGIN is off by default
+      sellPrice: null, // Margin visibility is off by default
     });
   });
 
@@ -75,11 +77,64 @@ describe("creating an SPR from a part number", () => {
     await expect(createSpr(workspace.deps, SAM, { partNo: "AB1234X", quantity: 5, reason: "Restock" })).rejects.toThrow(/Only a product manager/);
   });
 
-  it("keeps sell price and margin only when SHOW_MARGIN is on", async () => {
-    const config = loadConfig({ ...process.env, DATABASE_URL: workspace.deps.config.databaseUrl, NAVISION_DIR: workspace.navisionDir, SHOW_MARGIN: "true" }, PROJECT_ROOT);
-    const withMargin = buildDeps(config, workspace.clock, { db: workspace.deps.db });
+  it("keeps sell price and margin only when an admin enables the setting", async () => {
+    const { deps } = workspace;
+    await saveApplicationSettings(deps, { role: "admin", name: "Admin" }, { ...settingsOf(deps.config), showMargin: true });
+    const withMargin = await withApplicationSettings(deps);
     const sprNo = await createSpr(withMargin, PRIYA, { partNo: "AB1234X", quantity: 40, reason: "Short on an order" });
     expect((await getSpr(workspace.deps, sprNo)).sellPrice).toBe("12.40");
+  });
+});
+
+describe("durable approval rounds", () => {
+  it("leaves no links, jobs, audit or delivery when the Outbox write fails", async () => {
+    const { deps } = workspace;
+    const sprNo = await createSpr(deps, PRIYA, { partNo: "AB1234X", quantity: 5, reason: "Awaiting replenishment" });
+    const deliver = vi.spyOn(deps.notifier, "deliver");
+    await deps.db.$executeRawUnsafe("CREATE TRIGGER fail_notice BEFORE INSERT ON OutboxMessage BEGIN SELECT RAISE(ABORT, 'offline'); END");
+    await expect(submitSpr(deps, PRIYA, sprNo)).rejects.toThrow();
+    expect(await getSpr(deps, sprNo)).toMatchObject({ status: "Draft", evidenceJson: null, submittedAt: null });
+    expect(await listSprJobs(deps, sprNo)).toEqual([]);
+    expect(await deps.db.approvalToken.count()).toBe(0);
+    expect(await deps.db.auditEvent.count({ where: { action: "spr_submitted" } })).toBe(0);
+    expect(deliver).not.toHaveBeenCalled();
+    await deps.db.$executeRawUnsafe("DROP TRIGGER fail_notice");
+    await submitSpr(deps, PRIYA, sprNo);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(await deps.db.approvalToken.count()).toBe(1);
+  });
+
+  it("requires fresh evidence when the draft changes during submission", async () => {
+    const { deps } = workspace;
+    const sprNo = await createSpr(deps, PRIYA, { partNo: "AB1234X", quantity: 2, reason: "Original request" });
+    vi.spyOn(deps.navision, "listOpenOrders").mockImplementationOnce(async () => {
+      await updateSprDraft(deps, PRIYA, sprNo, { partNo: "AB1234X", quantity: 30, reason: "Updated request" });
+      return [];
+    });
+    await expect(submitSpr(deps, PRIYA, sprNo)).rejects.toThrow(/changed/);
+    expect(await getSpr(deps, sprNo)).toMatchObject({ status: "Draft", quantity: 30 });
+    expect(await messageTypes(sprNo)).toEqual([]);
+  });
+
+  it("rolls back the handover with the job and issues one valid link on retry", async () => {
+    const { deps, clock } = workspace;
+    const sprNo = await submitted();
+    const first = (await latestApprovalTokenFromOutbox(deps, sprNo))!;
+    setJanetLeave("2026-11-17", "2026-11-25");
+    clock.advanceHours(24);
+    await deps.db.$executeRawUnsafe("CREATE TRIGGER fail_reminder BEFORE INSERT ON AuditEvent WHEN NEW.action='spr_reminder_sent' BEGIN SELECT RAISE(ABORT, 'offline'); END");
+    await expect(runDueJobs(deps)).rejects.toThrow();
+    expect((await getSpr(deps, sprNo)).assignedTo).toBe("Janet");
+    expect((await listSprJobs(deps, sprNo))[0].status).toBe("pending");
+    expect((await openApprovalLink(deps, first)).state).toBe("open");
+    expect(await messageTypes(sprNo)).toEqual(["spr_approval_request -> Janet"]);
+    await deps.db.$executeRawUnsafe("DROP TRIGGER fail_reminder");
+    await runDueJobs(deps);
+    await runDueJobs(deps);
+    expect((await openApprovalLink(deps, first)).state).toBe("closed");
+    expect((await getSpr(deps, sprNo)).assignedTo).toBe("Marcus Lee");
+    expect(await deps.db.approvalToken.count({ where: { revokedAt: null } })).toBe(1);
+    expect(await messageTypes(sprNo)).toEqual(["spr_approval_request -> Janet", "spr_reminder -> Marcus Lee"]);
   });
 });
 
@@ -327,6 +382,31 @@ describe("one appeal after a rejection", () => {
 });
 
 describe("suggested SPRs", () => {
+  it("combines edited draft quantities with undelivered export and proforma lines", async () => {
+    const { deps } = workspace;
+    const exported = await exportedOrder(deps);
+    await recordDelivery(deps, SAM, { orderNo: exported, partNo: "CD-77", quantity: 30, note: null });
+    const { orderNo } = await captureCustomerPo(deps, "golden/files/po-qty-above-stock.pdf");
+    await editField(deps, SAM, { orderNo, field: "lines[0].partNo", value: "CD-77" });
+    await editField(deps, SAM, { orderNo, field: "lines[0].quantity", value: "740" });
+    const { documentId } = await ingestDocument(deps, SAM, {
+      channel: "upload", sender: null, bytes: readDataFile("golden/files/po-unknown-customer.pdf"), fileName: "invoice.pdf",
+    });
+    const invoice = "SO-TEST-1";
+    await confirmDocumentType(deps, SAM, documentId, "proforma_invoice", { typedValues: {
+      piNumber: invoice, customerName: "Lanka Tech Pte Ltd", totalAmount: "100.00",
+      "lines[0].partNo": "CD-77", "lines[0].quantity": "17",
+    } });
+    await recordDelivery(deps, SAM, { orderNo: invoice, partNo: "CD-77", quantity: 10, note: null });
+    const evidence = parseEvidence(await getSpr(deps, await submitted("CD-77", 20)))!;
+    expect(evidence.demandQty).toBe(767);
+    const byOrder = new Map(evidence.openOrders.map(line => [line.orderRef, line.quantity]));
+    expect(byOrder.get(orderNo)).toBe(740);
+    for (const id of [invoice, exported]) {
+      const expected = (await getFulfilment(deps, id))!.lines.find(line => line.itemNo === "CD-77")!;
+      expect(byOrder.get(id)).toBe(expected.remaining);
+    }
+  });
   it("lists a part once an open customer PO needs more than the stock, and shows what was already requested", async () => {
     expect(await listSuggestedSprs(workspace.deps)).toEqual([]);
     const { orderNo } = await captureCustomerPo(workspace.deps, "golden/files/po-qty-above-stock.pdf");

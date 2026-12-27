@@ -1,5 +1,7 @@
 # Developer guide
 
+> This document includes earlier demo workflows. Use [the current AWS guide](AWS_DEPLOY.md) and [configuration audit](CONFIGURATION_AUDIT.md) for sign-in, settings, scheduling and deployment.
+
 For the three of us who will keep building this, and for anyone joining later. It assumes you know TypeScript and a little React, but not Next.js.
 
 Read part 1 and part 2 once (twenty minutes). After that, use part 3 when you need to change something: each recipe lists the files to edit in order, the test to write first, and how to see the result.
@@ -69,7 +71,7 @@ Every service function takes `deps` as its first argument ([src/services/deps.ts
 
 Follow this once with the files open. Every feature in the app works the same way.
 
-1. **The page.** [src/app/(app)/inbox/page.tsx](../src/app/(app)/inbox/page.tsx) renders an ordinary HTML form: `<form action="/api/documents/upload" method="post" encType="multipart/form-data">`. You choose a PDF and click Upload.
+1. **The page.** [src/app/(app)/inbox/page.tsx](../src/app/%28app%29/inbox/page.tsx) renders an ordinary HTML form: `<form action="/api/documents/upload" method="post" encType="multipart/form-data">`. You choose a PDF and click Upload.
 2. **The route handler.** [src/app/api/documents/upload/route.ts](../src/app/api/documents/upload/route.ts) exports `POST(request)`. It reads the file from the form, finds out who is signed in (`getPersona()` in [src/app/_lib/session.ts](../src/app/_lib/session.ts)) and calls one service function.
 3. **The service.** `ingestDocument()` in [src/services/intake.ts](../src/services/intake.ts):
    - checks it is a PDF of a sensible size,
@@ -77,10 +79,10 @@ Follow this once with the files open. Every feature in the app works the same wa
    - asks `deps.extractor.classify()` and `deps.extractor.extract()` what it is and what it says (adapter: [src/adapters/extractor/default/index.ts](../src/adapters/extractor/default/index.ts), which reads the PDF's text with pdf.js in [pdfText.ts](../src/adapters/extractor/pdfText.ts), scores the title in [classifier.ts](../src/adapters/extractor/default/classifier.ts) and finds labelled values and table rows with [labelParser.ts](../src/adapters/extractor/default/labelParser.ts) and [layouts.ts](../src/adapters/extractor/default/layouts.ts)),
    - saves a `Document` row with `deps.db.document.create()` (table defined in [prisma/schema.prisma](../prisma/schema.prisma)); the extracted fields are stored once and never changed,
    - records "received ... detected as Customer PO (97% sure)" with `recordAudit()` ([src/services/audit.ts](../src/services/audit.ts)).
-4. **Back to the browser.** The route handler answers with a redirect (status 303) to `/documents/<id>`, the page [src/app/(app)/documents/[id]/page.tsx](../src/app/(app)/documents/[id]/page.tsx). It shows the PDF with highlights next to the fields and the detected type. **Nothing else has happened yet**: the type is only a proposal.
-5. **A person confirms the type.** The "Confirm type" form calls the server action `confirmTypeAction` in [src/app/(app)/inbox/actions.ts](../src/app/(app)/inbox/actions.ts). It reads the form and calls `confirmDocumentType()` (intake.ts) inside `runAction()` ([src/app/_lib/forms.ts](../src/app/_lib/forms.ts)), which turns a `UserError` into a red message and success into a redirect.
+4. **Back to the browser.** The route handler answers with a redirect (status 303) to `/documents/<id>`, the page [src/app/(app)/documents/[id]/page.tsx](../src/app/%28app%29/documents/[id]/page.tsx). It shows the PDF with highlights next to the fields and the detected type. **Nothing else has happened yet**: the type is only a proposal.
+5. **A person confirms the type.** The "Confirm type" form calls the server action `confirmTypeAction` in [src/app/(app)/inbox/actions.ts](../src/app/%28app%29/inbox/actions.ts). It reads the form and calls `confirmDocumentType()` (intake.ts) inside `runAction()` ([src/app/_lib/forms.ts](../src/app/_lib/forms.ts)), which turns a `UserError` into a red message and success into a redirect.
 6. **Routing.** `confirmDocumentType()` looks up `DOCUMENT_SPECS.customer_po.routesTo` (`"order"`, in [src/domain/documents.ts](../src/domain/documents.ts)) and calls the order router, `attachPoDocument()` in [src/services/orders.ts](../src/services/orders.ts). That creates the `Order` (ORD-1043) and its first `PoVersion`, and records `order_created`.
-7. **The review page.** The browser goes to `/orders/ORD-1043/review` ([src/app/(app)/orders/[orderNo]/review/page.tsx](../src/app/(app)/orders/[orderNo]/review/page.tsx)). The page calls `loadPoReview()` ([src/services/poReview.ts](../src/services/poReview.ts)), which:
+7. **The review page.** The browser goes to `/orders/ORD-1043/review` ([src/app/(app)/orders/[orderNo]/review/page.tsx](../src/app/%28app%29/orders/[orderNo]/review/page.tsx)). The page calls `loadPoReview()` ([src/services/poReview.ts](../src/services/poReview.ts)), which:
    - turns the stored fields plus any edits into current values (`currentValues()` in [src/domain/fields.ts](../src/domain/fields.ts)),
    - looks every part number and the customer up in Navision through `deps.navision` ([src/adapters/navision/fileGateway.ts](../src/adapters/navision/fileGateway.ts) reads `data/navision/items.json` and friends on every call),
    - runs the pure rule `checkCustomerPo()` in [src/domain/po/checks.ts](../src/domain/po/checks.ts), which returns flags such as `PRICE_MISMATCH` with a reason sentence,
@@ -103,7 +105,7 @@ Each later step (fix a value, accept a difference, approve the export) follows t
 | `src/app/api/documents/upload/route.ts` | `/api/documents/upload` (not a page: a route handler) |
 
 - `[orderNo]` is a *dynamic segment*: the page reads it with `const { orderNo } = await props.params;`.
-- `(app)` in brackets is a *route group*: it does not appear in the URL. Every page inside it shares [src/app/(app)/layout.tsx](../src/app/(app)/layout.tsx) (the sidebar, the demo clock, the persona). The approval page is outside the group because Janet opens it from an email link without signing in.
+- `(app)` in brackets is a *route group*: it does not appear in the URL. Every page inside it shares [src/app/(app)/layout.tsx](../src/app/%28app%29/layout.tsx) (the sidebar, the demo clock, the persona). The approval page is outside the group because Janet opens it from an email link without signing in.
 - The query string arrives as `await props.searchParams`, for example `?search=beacon&status=blocked` on the dashboard.
 - `PageProps<"/orders/[orderNo]">` is a type Next.js generates from the folders (`next typegen`, which `npm run typecheck` runs). After adding a page, run `npm run typecheck` once so the new route is known.
 
@@ -139,11 +141,11 @@ The function runs on the server. `runAction()` redirects back with `?notice=` (g
 - [api/documents/upload/route.ts](../src/app/api/documents/upload/route.ts): a plain multipart form post with a file;
 - [api/documents/[id]/file/route.ts](../src/app/api/documents/[id]/file/route.ts): sends PDF bytes with the right `Content-Type` for the viewer;
 - [api/orders/[orderNo]/pi/route.ts](../src/app/api/orders/[orderNo]/pi/route.ts): builds and downloads the proforma invoice PDF;
-- [api/jobs/run/route.ts](../src/app/api/jobs/run/route.ts): runs the due jobs when EventBridge Scheduler calls on AWS (protected by a shared secret, switched off on a laptop).
+- [The worker](../src/services/worker.ts) consumes scheduled ticks from SQS. The [controller](../infra/db-sync.yaml) sends them to the [reminder queue](../infra/work.yaml) on scheduled checks while EC2 and RDS are ready.
 
 Everything else is a page plus server actions.
 
-**Signing in.** There is no real authentication. [src/app/sign-in](../src/app/sign-in) sets a cookie with the persona's id; `requirePersona()` reads it. Services check roles themselves (for example only Finance may confirm a payment), so a missing check in a page cannot let the wrong person act.
+**Signing in.** [Cognito](../src/adapters/cognito.ts) handles credentials and MFA. [Session checks](../src/services/identity.ts) verify the subject, enrollment group and active staff binding. The assigned role ID selects page grants. Its workflow template governs individual actions such as payment confirmation. Pass the complete member or actor to `canOpen`, `canOpenPath`, `landingPath` and `mayDownloadPi` so a custom role never inherits the template’s page grants by mistake. Use [staff administration](../src/services/staffAdmin.ts) to change access. The test harness supplies its own isolated sign-in adapter.
 
 ---
 
@@ -250,7 +252,7 @@ The sample POs already print "Delivery required by" (layout A) or "Required by" 
      );
    }
    ```
-3. [src/app/(app)/layout.tsx](../src/app/(app)/layout.tsx): add `{ href: "/vendors", label: "Vendors", area: "vendors" }` to the right group in `NAVIGATION`. Add `vendors` to `AREAS` and to the roles that use it in [src/domain/access.ts](../src/domain/access.ts) (and to its test), and start the page with `await requireArea("vendors")` instead of `requirePersona()`: least privilege, DECISIONS 58.
+3. [src/app/(app)/layout.tsx](../src/app/%28app%29/layout.tsx): add `{ href: "/vendors", label: "Vendors", area: "vendors" }` to the right group in `NAVIGATION`. Add `vendors` to `AREAS` and to the roles that use it in [src/domain/access.ts](../src/domain/access.ts) (and to its test), and start the page with `await requireArea("vendors")` instead of `requirePersona()`: least privilege, DECISIONS 58.
 4. Run `npm run typecheck` once (it regenerates the route types).
 
 **See it:** `npm run dev`, the new link is in the sidebar. Use the CSS classes in [src/app/globals.css](../src/app/globals.css) (`card`, `table`, `badge-*`, `btn`, `tile`) instead of new styles.
@@ -315,7 +317,7 @@ The rest of the app only knows the `NavisionGateway` interface in [src/adapters/
    - never retry a write blindly; report the error to the person.
 3. [src/adapters/config.ts](../src/adapters/config.ts): add `NAVISION_MODE` (`file` or `api`) and the API address to `EnvSchema` and `.env.example`.
 4. [src/services/deps.ts](../src/services/deps.ts): in both `buildDeps()` and `longLived()`, create `ApiNavisionGateway` when `config.navisionMode === "api"`.
-5. The "Mock Navision" page (`/navision`) only works with the file gateway; it already says so when another gateway is used.
+5. Exercise reference reads through a role-authorized workflow. Keep the file gateway available for offline tests.
 
 **See it:** set `NAVISION_MODE=api` in `.env`, restart `npm run dev`, open an order's review page: lookups now come from the API.
 
@@ -392,7 +394,7 @@ Real documents (a new customer's PO, another bank's slip) are read by small temp
 | Outbox | The table where every message the system "sends" is written. Nothing leaves the machine. |
 | Persona | The mock sign-in: Sam Tan (sales), Priya Nair (product manager), Janet (approver), Farah Lim (Finance), Peter Goh (purchase). |
 | Demo clock | Real time plus an offset stored in the database; "+1 h" and "+24 h" move it, and due jobs run. |
-| Due jobs | `runDueJobs(now)`: reminders, hand-overs and alerts that have become due. EventBridge Scheduler would call it on AWS. |
+| Due jobs | `runDueJobs(now)`: reminders, hand-overs and alerts that have become due. On AWS, the worker calls it after receiving a scheduled SQS message. |
 | Golden dataset | `data/golden`: PDFs with the exact answers we expect, for `npm run test:golden`. |
 | KPI replay | `npm run replay`: six synthetic months through the real services on a simulated clock. |
 | STUB | Shown in the UI and docs where a feature is deliberately not built (for example the vendor PO after an approved SPR). |

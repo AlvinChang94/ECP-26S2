@@ -1,13 +1,17 @@
 // What: document intake. Stores a PDF, lets the extractor classify and read it, and routes it once a person confirms the type.
 // Who calls it: the Inbox page actions, the upload route handler, the seed script and the KPI replay.
 // To extend: to route a new document type, set its `routesTo` in src/domain/documents.ts and add a router to ROUTERS below.
+import { workflowTransaction } from "./transaction";
 import type { DocumentRow } from "@/adapters/db";
 import type { InboxMessage } from "@/adapters/inbox";
-import type { Actor } from "@/domain/audit";
+import { mayUpload, mayReadDocument, documentScope } from "@/domain/access";
+import { type Actor, SYSTEM_ACTOR } from "@/domain/audit";
 import { type DetachCause, DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, type RouteKind } from "@/domain/documents";
-import { READ_WITH_TEXTRACT, pdfHasText } from "@/adapters/extractor/scanFallback";
 import { fieldLabel, findFieldSpec, normalizeInput } from "@/domain/fields";
-import { sha256OfBytes } from "@/domain/hash";
+import { readPdfText, validatePdf } from "@/adapters/extractor/pdfText";
+import { sha256OfText, sha256OfBytes } from "@/domain/hash";
+import { resolveAi } from "@/adapters/aiConfig";
+import { MANUAL_REVIEW, readReceipt, readUpload } from "./processing";
 import { recordAudit } from "./audit";
 import type { Deps } from "./deps";
 import { getDocument, parseExtractedFields, workingType } from "./documents";
@@ -17,7 +21,7 @@ import { detachProof, registerProof } from "./payments";
 import { attachProformaInvoice, detachProformaInvoice } from "./proformaInvoices";
 import { attachShipmentDocument, detachShipmentDocument } from "./shipments";
 
-const MAX_PDF_BYTES = 15 * 1024 * 1024;
+export function maxPdfBytes(config: Deps["config"]) { return config.maxUploadMiB * 1024 * 1024; }
 
 export type IntakeInput = {
   bytes: Uint8Array;
@@ -28,6 +32,7 @@ export type IntakeInput = {
   receivedAt?: Date;
   /** Set when the person uploading already chose the type. That is a human decision, so the type counts as confirmed. */
   chosenType?: DocumentType | null;
+  requestId?: string;
 };
 
 export type IntakeResult = {
@@ -48,20 +53,91 @@ function referenceOf(type: DocumentType | null, fields: ExtractedField[]): strin
  * nothing else in the system changes until a person confirms the type (confirmDocumentType).
  */
 export async function ingestDocument(deps: Deps, actor: Actor, input: IntakeInput): Promise<IntakeResult> {
+  const result = await receivePdf(deps, actor, actor.role, input);
+  // A local Cognito workspace has the same staff checks but no SQS worker.
+  if (deps.auth && deps.config.identity && deps.config.storage.backend === "local" && !deps.config.queueUrl) {
+    await readReceipt(deps, result.documentId, { retry: false });
+  }
+  return result;
+}
+
+// Mail selects a review queue only. A transport identity can never approve a
+// document or take a staff role, even if the From header names a staff member.
+export async function receiveMailPdf(deps: Deps, role: "sales" | "finance" | "purchase",
+  input: Pick<IntakeInput, "fileName" | "bytes" | "sender" | "receivedAt"> & { requestId: string }) {
+  requireThat(deps.auth && deps.config.dataPack === "synthetic" && deps.config.mail, "Mail intake is disabled.");
+  return receivePdf(deps, SYSTEM_ACTOR, role, { ...input, channel: "email", chosenType: null });
+}
+
+async function receivePdf(deps: Deps, actor: Actor, role: Actor["role"], input: IntakeInput): Promise<IntakeResult> {
+  if (deps.auth) requireThat(mayUpload(role, input.chosenType ?? null), "Your role cannot upload this document type.");
   requireThat(input.bytes.length > 0, "The file is empty.");
-  requireThat(input.bytes.length <= MAX_PDF_BYTES, "The file is larger than 15 MB.");
+  requireThat(input.bytes.length <= maxPdfBytes(deps.config), "The file is larger than " + deps.config.maxUploadMiB + " MiB.");
   const header = Buffer.from(input.bytes.slice(0, 5)).toString("latin1");
   requireThat(header === "%PDF-", "Only PDF files can be taken in.");
 
   const sha256 = sha256OfBytes(input.bytes);
-  const earlier = await deps.db.document.findFirst({ where: { sha256 }, orderBy: { createdAt: "asc" } });
+  const findEarlier = () => deps.db.document.findFirst({ where: { sha256, ...(deps.auth ? documentScope(role) : {}) }, orderBy: { createdAt: "asc" }, select: { id: true } });
   const fileKey = `documents/${sha256}.pdf`;
+  if (deps.auth) {
+    if (input.requestId) requireThat(/^[a-zA-Z0-9_.:-]{1,160}$/.test(input.requestId), "Invalid upload request ID.");
+    const mail = actor.role === "system" && input.channel === "email";
+    const receiptKey = input.requestId && !mail
+      ? sha256OfText(JSON.stringify([actor.id, role, input.channel, input.requestId])) : null;
+    const delivery = mail && input.requestId ? {
+      key: sha256OfText(input.requestId),
+      fingerprint: sha256OfText(JSON.stringify([sha256, role, input.sender, input.fileName])),
+    } : null;
+    const previous = async () => {
+      if (delivery) {
+        const received = await deps.db.mailReceipt.findUnique({ where: { key: delivery.key } });
+        if (!received) return null;
+        requireThat(received.fingerprint === delivery.fingerprint, "This mail receipt was already used for another document.");
+        return { documentId: received.documentId, sameFileAs: null, route: null };
+      }
+      if (!receiptKey) return null;
+      const row = await deps.db.document.findUnique({ where: { receiptKey },
+        select: { id: true, sha256: true, requestedType: true, confirmedType: true, intakeRole: true } });
+      if (!row) return null;
+      requireThat(row.sha256 === sha256 && row.requestedType === (input.chosenType ?? null) && mayReadDocument(role, row),
+        "This upload request was already used for another document.");
+      return { documentId: row.id, sameFileAs: null, route: null };
+    };
+    const replay = await previous();
+    if (replay) return replay;
+    requireThat(await validatePdf(input.bytes, deps.config.maxPdfPages), "Provide an unencrypted PDF with " + (deps.config.maxPdfPages === 1 ? "one readable page." : "1 to " + deps.config.maxPdfPages + " readable pages."));
+    const earlier = await findEarlier();
+    const version = await deps.files.put(fileKey, input.bytes);
+    const now = deps.clock.now();
+    try {
+      const id = await deps.db.$transaction(async db => {
+        const row = await db.document.create({ data: {
+          receiptKey, fileKey, sourceVersion: version || null, sha256, fileName: input.fileName, channel: input.channel,
+          receivedAt: input.receivedAt ?? now, receivedBy: actor.name, sender: input.sender, createdAt: now, intakeRole: role,
+          requestedType: input.chosenType, processing: "pending", detectedType: "unknown", detectedConfidence: 0,
+          typeStatus: "detected", extractorName: "Queued", fieldsJson: "[]",
+        } });
+        if (delivery) await db.mailReceipt.create({ data: { ...delivery, documentId: row.id, recordedAt: now } });
+        await recordAudit({ db, clock: deps.clock }, { actor, action: "document_received", entityType: "document", entityId: row.id,
+          summary: row.fileName + " was received for review." });
+        return row.id;
+      });
+      return { documentId: id, sameFileAs: earlier?.id ?? null, route: null };
+    } catch (error) {
+      const duplicate = await previous();
+      if (duplicate) return duplicate;
+      throw error;
+    }
+  }
+  const earlier = await findEarlier();
   await deps.files.put(fileKey, input.bytes);
 
   const pdf = { bytes: input.bytes, fileName: input.fileName };
-  const classification = await deps.extractor.classify(pdf);
+  const assisted = input.channel === "upload" && deps.config.dataPack === "synthetic" && resolveAi(deps.config.ai).ready
+    ? await readUpload(deps, input.bytes, input.fileName, sha256, role, input.channel, input.chosenType) : null;
+  const classification = assisted?.classification ?? await deps.extractor.classify(pdf);
   const readAs = input.chosenType ?? (classification.type === "unknown" ? null : classification.type);
-  const fields = readAs ? (await deps.extractor.extract(pdf, readAs)).fields : [];
+  const fields = assisted?.fields ?? (readAs ? (await deps.extractor.extract(pdf, readAs)).fields : []);
   const now = deps.clock.now();
 
   const document = await deps.db.document.create({
@@ -73,11 +149,13 @@ export async function ingestDocument(deps: Deps, actor: Actor, input: IntakeInpu
       sender: input.sender,
       receivedAt: input.receivedAt ?? now,
       receivedBy: actor.name,
-      detectedType: classification.type,
+      intakeRole: role,
+      detectedType: assisted?.type ?? classification.type,
       detectedConfidence: Math.round(classification.confidence * 100),
       detectedReasons: classification.reasons.join("\n"),
       typeStatus: "detected",
-      extractorName: deps.extractor.name,
+      extractorName: assisted?.extractorName ?? deps.extractor.name,
+      readerNote: assisted?.readerNote, readingId: assisted?.readingId,
       fieldsJson: JSON.stringify(fields),
       reference: referenceOf(readAs, fields),
       createdAt: now,
@@ -116,6 +194,7 @@ export async function listInbox(deps: Pick<Deps, "db" | "inbox">): Promise<Inbox
 }
 
 export async function importInboxMessage(deps: Deps, actor: Actor, messageId: string): Promise<IntakeResult> {
+  requireThat(!deps.auth, "Folder imports are disabled.");
   const message = (await deps.inbox.list()).find((candidate) => candidate.id === messageId);
   requireThat(message, "That message is no longer in the inbox.");
   return ingestDocument(deps, actor, {
@@ -129,6 +208,7 @@ export async function importInboxMessage(deps: Deps, actor: Actor, messageId: st
 
 /** Imports every waiting message that has not been imported yet. Returns how many were imported. */
 export async function importAllInbox(deps: Deps, actor: Actor): Promise<number> {
+  requireThat(!deps.auth, "Folder imports are disabled.");
   let imported = 0;
   for (const entry of await listInbox(deps)) {
     if (entry.importedDocumentId) continue;
@@ -192,6 +272,20 @@ const ROUTERS: Record<RouteKind, Router> = {
   filed: FILE_ONLY,
 };
 
+const TYPED_REASON = "Typed from the PDF: nothing could be read from it (a scan).";
+
+/** Compare a retry with the original typed entries, even when someone has since corrected a field. */
+async function checkTypedRetry(deps: Deps, actor: Actor, row: DocumentRow, typed: Record<string, string>) {
+  const edits = await deps.db.auditEvent.findMany({
+    where: { entityType: "document", entityId: row.id, action: "field_edit", reason: TYPED_REASON,
+      id: { gt: row.editsFromEventId } },
+    select: { actorId: true, field: true, newValue: true },
+  });
+  requireThat(edits.length === Object.keys(typed).length &&
+    edits.every(edit => edit.actorId === actor.id && edit.field && edit.newValue === typed[edit.field]),
+    "This document was confirmed with different entries. Refresh the document.");
+}
+
 /**
  * A person confirms (or corrects) the type. Only now does the document affect anything else:
  * it is routed to an order, a payment or a shipment. A wrong detected type therefore never routes silently.
@@ -207,65 +301,88 @@ export async function confirmDocumentType(
      * person's name, before the document is routed, so routing (an order, a payment match, a shipment) uses them.
      */
     typedValues?: Record<string, string>;
+    /** Native retries may repeat an initial confirmation, never silently retype a document. */
+    firstConfirmationOnly?: boolean;
   } = {},
 ): Promise<RouteResult> {
-  let document = await getDocument(deps, documentId);
+  const document = await getDocument(deps, documentId);
+  requireThat(document.processing === "ready", "The document is still being read.");
+  if (deps.auth) requireThat(mayUpload(actor.role, type) && mayReadDocument(actor.role, document) && mayUpload(actor.role, document.confirmedType), "This document is outside your role.");
   const spec = DOCUMENT_SPECS[type];
   requireThat(spec, "Choose one of the known document types.");
   // Typed values are checked before anything changes, so a wrong field name leaves the document exactly as it was.
   for (const key of Object.keys(options.typedValues ?? {})) requireThat(findFieldSpec(spec, key), `"${key}" is not a field of a ${spec.label}.`);
 
+  const mobileEntries = options.firstConfirmationOnly ? options.typedValues : undefined;
   if (document.typeStatus === "confirmed" && document.confirmedType === type) {
+    if (mobileEntries) await checkTypedRetry(deps, actor, document, mobileEntries);
     return { kind: spec.routesTo, routedId: document.routedId, path: null };
   }
 
-  // Changing an already confirmed type: first take the document back from wherever it was routed.
+  if (mobileEntries) requireThat(await needsTyping(deps, document), "Manual entry is only available when the PDF could not be read.");
   const previousType = document.typeStatus === "confirmed" ? document.confirmedType : null;
-  if (previousType && document.routedKind) {
-    await ROUTERS[document.routedKind as RouteKind].detach(deps, actor, document, "retyped");
+  requireThat(!previousType || !options.firstConfirmationOnly, "A colleague already confirmed a different type. Refresh the document.");
+
+  // Finish external work before locking a row. A reader or storage failure
+  // must leave any earlier workflow and its evidence intact.
+  let reread: Pick<DocumentRow, "fieldsJson" | "reference" | "readerNote" | "readingId" | "extractorName"> | undefined;
+  if (workingType(document) !== type) {
+    const bytes = await deps.files.get(document.fileKey, document.sourceVersion);
+    requireThat(sha256OfBytes(bytes) === document.sha256, "The PDF has changed. Upload the original again.");
+    // A failed scan has no reading to replace. Preserve the reason and audit the person's entries below.
+    if (document.extractorName === MANUAL_REVIEW) {
+      requireThat(Object.values(options.typedValues ?? {}).some(value => normalizeInput(value) !== null),
+        "Enter values from the PDF before confirming.");
+    } else {
+      const useReader = deps.auth || (document.channel === "upload" && deps.config.dataPack === "synthetic" && resolveAi(deps.config.ai).ready);
+      const reading = useReader ? await readUpload(deps, bytes, document.fileName, document.sha256, actor.role, document.channel, type) : null;
+      const extraction = reading ?? await deps.extractor.extract({ bytes, fileName: document.fileName }, type);
+      reread = { fieldsJson: JSON.stringify(extraction.fields), reference: referenceOf(type, extraction.fields),
+        readerNote: reading?.readerNote ?? null, readingId: reading?.readingId ?? null,
+        extractorName: reading?.extractorName ?? deps.extractor.name };
+    }
   }
 
-  // The stored fields were read for one type. A different type means reading the PDF again for that type.
-  const readAs = workingType(document);
-  let fieldsJson = document.fieldsJson;
-  let lastEventId = document.editsFromEventId;
-  if (readAs !== type) {
-    const bytes = await deps.files.get(document.fileKey);
-    const extraction = await deps.extractor.extract({ bytes, fileName: document.fileName }, type);
-    fieldsJson = JSON.stringify(extraction.fields);
-    // Edits made under the old type no longer apply to the new reading.
-    const newest = await deps.db.auditEvent.findFirst({ orderBy: { id: "desc" } });
-    lastEventId = newest?.id ?? 0;
-    document = await deps.db.document.update({
-      where: { id: document.id },
-      data: { fieldsJson, editsFromEventId: lastEventId, reference: referenceOf(type, extraction.fields) },
+  return workflowTransaction(deps, async scoped => {
+    const tx = scoped.db;
+    const claim = await tx.document.updateMany({
+      where: { id: document.id, processing: "ready", confirmedType: document.confirmedType,
+        typeStatus: document.typeStatus, confirmedAt: document.confirmedAt, editsFromEventId: document.editsFromEventId },
+      data: { typeStatus: "confirmed", confirmedType: type, confirmedBy: actor.name, confirmedAt: deps.clock.now(),
+        routedKind: null, routedId: null, ...reread },
     });
-  }
-
-  const now = deps.clock.now();
-  document = await deps.db.document.update({
-    where: { id: document.id },
-    data: { typeStatus: "confirmed", confirmedType: type, confirmedBy: actor.name, confirmedAt: now, routedKind: null, routedId: null },
-  });
-  const changed = previousType !== null || (document.detectedType !== type && document.detectedType !== "unknown");
-  await recordAudit(deps, {
-    actor,
-    action: changed ? "type_changed" : "type_confirmed",
-    entityType: "document",
-    entityId: document.id,
-    field: "documentType",
-    oldValue: previousType ?? document.detectedType,
-    newValue: type,
-    summary: changed
-      ? `${actor.name} changed the type of ${document.fileName} from ${documentTypeLabel(previousType ?? document.detectedType)} to ${spec.label}.`
-      : `${actor.name} confirmed ${document.fileName} as ${spec.label}.`,
-  });
-
-  if (options.typedValues) document = await recordTypedValues(deps, actor, document, type, options.typedValues);
-
-  const routed = await ROUTERS[spec.routesTo].attach(deps, actor, document);
-  await deps.db.document.update({ where: { id: document.id }, data: { routedKind: spec.routesTo, routedId: routed.routedId } });
-  return { kind: spec.routesTo, routedId: routed.routedId, path: routed.path };
+    if (!claim.count) {
+      const latest = await getDocument(scoped, document.id);
+      requireThat(latest.typeStatus === "confirmed" && latest.confirmedType === type &&
+        (!deps.auth || mayReadDocument(actor.role, latest)), "The document changed. Refresh it before confirming.");
+      if (mobileEntries) await checkTypedRetry(scoped, actor, latest, mobileEntries);
+      return { kind: spec.routesTo, routedId: latest.routedId, path: null };
+    }
+    if (previousType && document.routedKind) {
+      await ROUTERS[document.routedKind as RouteKind].detach(scoped, actor, document, "retyped");
+    }
+    const changed = previousType !== null || (document.detectedType !== type && document.detectedType !== "unknown");
+    const confirmation = await recordAudit(scoped, {
+      actor,
+      action: changed ? "type_changed" : "type_confirmed",
+      entityType: "document",
+      entityId: document.id,
+      field: "documentType",
+      oldValue: previousType ?? document.detectedType,
+      newValue: type,
+      summary: changed
+        ? `${actor.name} changed the type of ${document.fileName} from ${documentTypeLabel(previousType ?? document.detectedType)} to ${spec.label}.`
+        : `${actor.name} confirmed ${document.fileName} as ${spec.label}.`,
+    });
+    // Ignore edits from an earlier reading. The confirmation itself is the
+    // boundary, so unrelated audit writes cannot move it.
+    let updated = reread ? await tx.document.update({ where: { id: document.id }, data: { editsFromEventId: confirmation } })
+      : await getDocument(scoped, document.id);
+    if (options.typedValues) updated = await recordTypedValues(scoped, actor, updated, type, options.typedValues);
+    const routed = await ROUTERS[spec.routesTo].attach(scoped, actor, updated);
+    await tx.document.update({ where: { id: document.id }, data: { routedKind: spec.routesTo, routedId: routed.routedId } });
+    return { kind: spec.routesTo, routedId: routed.routedId, path: routed.path };
+  }, document.routedKind === "payment" || spec.routesTo === "payment" ? { isolationLevel: "Serializable" } : undefined);
 }
 
 /**
@@ -287,7 +404,7 @@ async function recordTypedValues(deps: Deps, actor: Actor, document: DocumentRow
       field: key,
       oldValue: before,
       newValue: value,
-      reason: "Typed from the PDF: nothing could be read from it (a scan).",
+      reason: TYPED_REASON,
       summary: `${actor.name} typed ${fieldLabel(spec, key)} from ${document.fileName}: "${value}".`,
     });
   }
@@ -305,7 +422,13 @@ async function recordTypedValues(deps: Deps, actor: Actor, document: DocumentRow
  * The PDF bytes stay in the file store (another document may have the same bytes); an Inbox message shows as waiting again.
  */
 export async function removeDocument(deps: Deps, actor: Actor, documentId: string): Promise<{ fileName: string; deletedOrderNo: string | null }> {
+  // Removing the evidence and undoing its workflow must succeed or fail together.
+  return workflowTransaction(deps, scoped => removeRoutedDocument(scoped, actor, documentId), { isolationLevel: "Serializable" });
+}
+
+async function removeRoutedDocument(deps: Deps, actor: Actor, documentId: string) {
   const document = await getDocument(deps, documentId);
+  if (deps.auth) requireThat(mayUpload(actor.role, document.confirmedType) && mayReadDocument(actor.role, document), "This document is outside your role.");
   // The PO version (story 1) or the PI number (story 3) tell which order, if any, this document belongs to.
   const version = await deps.db.poVersion.findUnique({ where: { documentId } });
   const orderNo = version?.orderNo ?? (document.routedKind === "proforma" ? document.routedId : null);
@@ -349,14 +472,19 @@ export function nothingWasRead(document: Pick<DocumentRow, "fieldsJson">): boole
  * True when a person must type a document's values: it is not confirmed yet, it has no text layer (a scan), and no scan
  * reader read it either. A text PDF of an unknown type does not count: once its type is chosen, the reader reads it.
  */
-export async function needsTyping(deps: Pick<Deps, "files">, document: DocumentRow): Promise<boolean> {
-  if (document.typeStatus === "confirmed" || !nothingWasRead(document)) return false;
-  if (document.detectedReasons?.includes(READ_WITH_TEXTRACT)) return false;
-  return !(await pdfHasText(await deps.files.get(document.fileKey)));
+export async function needsTyping(deps: Pick<Deps, "files" | "auth">, document: DocumentRow): Promise<boolean> {
+  if (document.processing !== "ready" || document.typeStatus === "confirmed" || !nothingWasRead(document)) return false;
+  // A readable document with an unknown title can be parsed once staff choose its type.
+  if (deps.auth) return document.extractorName === MANUAL_REVIEW ||
+    (document.detectedType !== "unknown" && !!document.readerNote);
+  // Offline sample tools use the plain text reader. Preserve their historic scan imports.
+  if (document.detectedReasons?.includes("Scanned PDF (no text layer): read with Amazon Textract.")) return false;
+  const bytes = await deps.files.get(document.fileKey, document.sourceVersion);
+  return readPdfText(bytes).then(text => !text.items.length, () => true);
 }
 
-export async function listDocuments(deps: Pick<Deps, "db">, limit = 100): Promise<DocumentRow[]> {
-  return deps.db.document.findMany({ orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }], take: limit });
+export async function listDocuments(deps: Pick<Deps, "db">, limit = 100, role?: Actor["role"]): Promise<DocumentRow[]> {
+  return deps.db.document.findMany({ where: role ? documentScope(role) : {}, orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }], take: limit });
 }
 
 /** Where to send the person after a document was routed. */

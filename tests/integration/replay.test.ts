@@ -74,6 +74,13 @@ describe("a short replay through the real services", () => {
       expect(text, phrase).toContain(phrase);
     }
 
+    const processing = text.split("1. ORDER-PROCESSING TIME")[1].split("2. ERROR RATE")[0];
+    expect(processing).toContain("Navision order creation (synthetic baseline)");
+    expect(processing).toContain("Approved OrderFlow export (simulated)");
+    expect(processing).toContain("Time to Navision creation remains unknown");
+    expect(processing).not.toMatch(/Change|%/);
+    expect(text.split("3. APPROVAL TURNAROUND")[1]).toContain("Change");
+
     // The same sample and settings always give the same report.
     expect(await runReplay(options)).toEqual(report);
   }, 180_000);

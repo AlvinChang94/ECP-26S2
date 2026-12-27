@@ -2,7 +2,10 @@
 // Who calls it: domain rules that receive `now` as a parameter, and pages that show dates.
 // To extend: add helpers here. Never call `new Date()` or `Date.now()` in domain code: time comes from the Clock.
 
-/** Business time zone used for display and for "end of day" rules. Assumption: Singapore (UTC+8, no daylight saving). */
+import { Temporal } from "@js-temporal/polyfill";
+
+export const DEFAULT_TIME_ZONE = "Asia/Singapore";
+// Only the dated offline KPI replay uses a fixed offset.
 export const BUSINESS_UTC_OFFSET_HOURS = 8;
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -77,41 +80,44 @@ function toIsoDate(year: number, month: number, day: number): string | null {
 }
 
 /** The instant a YYYY-MM-DD business day starts (00:00 in the business time zone). */
-export function startOfBusinessDay(isoDate: string): Date {
-  const [year, month, day] = isoDate.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day, -BUSINESS_UTC_OFFSET_HOURS));
+export function startOfBusinessDay(isoDate: string, timeZone = DEFAULT_TIME_ZONE): Date {
+  return new Date(Temporal.PlainDate.from(isoDate).toZonedDateTime(timeZone).epochMilliseconds);
 }
 
-/** The instant a YYYY-MM-DD business day ends (the following midnight in the business time zone). */
-export function endOfBusinessDay(isoDate: string): Date {
-  return addDays(startOfBusinessDay(isoDate), 1);
+/** The next local midnight can be 23 or 25 hours away. */
+export function endOfBusinessDay(isoDate: string, timeZone = DEFAULT_TIME_ZONE): Date {
+  return startOfBusinessDay(shiftDate(isoDate, 1), timeZone);
 }
 
-/** The business-day date (YYYY-MM-DD) that an instant falls on. */
-export function businessDate(date: Date): string {
-  const shifted = new Date(date.getTime() + BUSINESS_UTC_OFFSET_HOURS * HOUR_MS);
-  return shifted.toISOString().slice(0, 10);
+export function shiftDate(isoDate: string, days: number): string {
+  return Temporal.PlainDate.from(isoDate).add({ days }).toString();
+}
+
+function inZone(date: Date, timeZone: string) {
+  return Temporal.Instant.fromEpochMilliseconds(date.getTime()).toZonedDateTimeISO(timeZone);
+}
+
+export function businessDate(date: Date, timeZone = DEFAULT_TIME_ZONE): string {
+  return inZone(date, timeZone).toPlainDate().toString();
 }
 
 /** "16 Nov 2026" from a Date or a YYYY-MM-DD string. */
-export function formatDate(value: Date | string | null | undefined): string {
+export function formatDate(value: Date | string | null | undefined, timeZone = DEFAULT_TIME_ZONE): string {
   if (!value) return "";
-  const isoDate = typeof value === "string" ? value : businessDate(value);
+  const isoDate = typeof value === "string" ? value : businessDate(value, timeZone);
   const [year, month, day] = isoDate.split("-").map(Number);
   if (!year || !month || !day) return String(value);
   return `${day} ${MONTHS[month - 1]} ${year}`;
 }
 
 /** "16 Nov 2026, 09:05" in the business time zone. The same text on server and browser. */
-export function formatDateTime(date: Date | null | undefined): string {
+export function formatDateTime(date: Date | null | undefined, timeZone = DEFAULT_TIME_ZONE): string {
   if (!date) return "";
-  const shifted = new Date(date.getTime() + BUSINESS_UTC_OFFSET_HOURS * HOUR_MS);
-  const hours = String(shifted.getUTCHours()).padStart(2, "0");
-  const minutes = String(shifted.getUTCMinutes()).padStart(2, "0");
-  return `${formatDate(shifted.toISOString().slice(0, 10))}, ${hours}:${minutes}`;
+  const local = inZone(date, timeZone);
+  const hm = [local.hour, local.minute].map(n => String(n).padStart(2, "0")).join(":");
+  return formatDate(local.toPlainDate().toString()) + ", " + hm;
 }
 
-/** "in 7 hours", "in 3 days", "5 hours ago", "2 days ago": for due dates and waiting times. */
 export function describeTimeUntil(target: Date, now: Date): string {
   const hours = hoursBetween(now, target);
   const size = Math.abs(hours);

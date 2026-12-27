@@ -2,12 +2,12 @@
 // Who calls it: `npm run test:e2e`.
 // To extend: the happy path uses the Inbox PO LT-PO-2310; the failure path uses the seeded draft ORD-1039 and changes nothing on it.
 import { expect, test } from "@playwright/test";
-import { errorNotice, importFromInbox, signInAs } from "./helpers";
+import { errorNotice, uploadPdf, signInAs } from "./helpers";
 
 test.describe("Story 2: review, remember corrections, approve the export", () => {
   test("happy path: accept a suggestion, override a price with a reason, approve the preview, download the PI", async ({ page }) => {
     await signInAs(page, "sam");
-    await importFromInbox(page, "po-lanka-tech-lt-po-2310.pdf");
+    await uploadPdf(page, "po-lanka-tech-lt-po-2310.pdf");
     await page.getByRole("button", { name: "Confirm type" }).click();
     await page.waitForURL(/\/orders\/ORD-\d+\/review/);
     const orderNo = /ORD-\d+/.exec(page.url())?.[0] as string;
@@ -39,12 +39,21 @@ test.describe("Story 2: review, remember corrections, approve the export", () =>
     await expect(page.getByText("Approved and exported")).toBeVisible();
     await expect(page.getByTestId("download-pi")).toBeVisible();
 
+    const quantity = page.getByLabel("Delivered quantity of AB1234X", { exact: true });
+    const before = Number(await quantity.getAttribute("max"));
+    expect(before).toBeGreaterThan(1);
+    await quantity.fill("1");
+    await quantity.locator("..").getByRole("button", { name: "Record" }).click();
+    await expect(quantity).toHaveAttribute("max", String(before - 1));
+    await page.reload();
+    await expect(quantity).toHaveAttribute("max", String(before - 1));
+
     // The correction is remembered for next time, and every change is in the audit log with who made it.
     await page.goto("/aliases");
     await expect(page.getByText("AB-1234X").first()).toBeVisible();
-    // The full audit log belongs to the IT administrator (least privilege).
+    // The audit log belongs to the IT administrator (least privilege).
     await signInAs(page, "alex");
-    await page.goto(`/audit?search=${orderNo}`);
+    await page.goto("/audit");
     await expect(page.getByText("Sam Tan").first()).toBeVisible();
   });
 

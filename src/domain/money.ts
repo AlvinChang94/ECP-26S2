@@ -4,6 +4,9 @@
 import Decimal from "decimal.js";
 
 /** Accepts "12.40", "2,480.00", "USD 12.40" or "$12.40". Anything else is not money. */
+/** Final fallback for orders without a currency on the order or customer record. */
+export const DEFAULT_CURRENCY = "USD";
+
 const MONEY_PATTERN = /^-?\d+(\.\d+)?$/;
 const CURRENCY_PREFIX = /^(?:[A-Z]{3}|US\$|S\$|\$)\s*/;
 
@@ -73,7 +76,7 @@ export function percentDifference(actual: string | null, expected: string | null
   return a.minus(e).dividedBy(e).times(100).toFixed(1, Decimal.ROUND_HALF_UP);
 }
 
-/** Margin in percent of the sell price: (sell - cost) / sell. Only shown when SHOW_MARGIN is on. */
+/** Margin in percent of the sell price: (sell - cost) / sell. Only shown when the administrator enables margin visibility. */
 export function marginPercent(sellPrice: string | null, cost: string | null): string | null {
   const sell = parseMoney(sellPrice);
   const unitCost = parseMoney(cost);

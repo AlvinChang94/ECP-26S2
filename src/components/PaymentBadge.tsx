@@ -7,6 +7,7 @@ const BADGE: Record<PaymentState["status"], string> = {
   not_invoiced: "badge-neutral",
   awaiting: "badge-warning",
   proof_received: "badge-info",
+  review_required: "badge-warning",
   paid: "badge-ok",
 };
 

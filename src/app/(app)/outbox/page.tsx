@@ -1,9 +1,8 @@
-// What: the Outbox page: every notification the system produced, newest first. Stand-in for SES email and SNS messages.
+// What: the Outbox page shows the current staff member’s notifications, newest first.
 // Who calls it: the "Outbox" link in the sidebar.
 // To extend: new notification types appear here automatically once a service sends them (see the guide recipe).
 import { readMessages } from "@/app/_lib/forms";
 import { requireArea } from "@/app/_lib/session";
-import { seesAllMessages } from "@/domain/access";
 import { MessageBody } from "@/components/MessageBody";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
@@ -15,11 +14,9 @@ import { listOutbox, notificationLabel } from "@/services/outbox";
 export default async function OutboxPage(props: PageProps<"/outbox">) {
   const searchParams = await props.searchParams;
   const type = typeof searchParams.type === "string" ? searchParams.type : "";
-  const persona = await requireArea("outbox");
-  // Least privilege: each persona reads its own mail; only the IT administrator sees every message (src/domain/access.ts).
-  const everything = seesAllMessages(persona.role);
+  const member = await requireArea("outbox");
   const deps = await getDeps();
-  const messages = await listOutbox(deps, { type: type || undefined, recipient: everything ? undefined : { name: persona.name, email: persona.email } });
+  const messages = await listOutbox(deps, { type: type || undefined, recipient: member });
 
   return (
     <>
@@ -64,7 +61,7 @@ export default async function OutboxPage(props: PageProps<"/outbox">) {
             ) : null}
             {messages.map((message) => (
               <tr key={message.id} data-testid={`outbox-${message.type}`}>
-                <td className="nowrap">{formatDateTime(message.createdAt)}</td>
+                <td className="nowrap">{formatDateTime(message.createdAt, deps.config.timeZone)}</td>
                 <td>
                   <span className="badge badge-info">{notificationLabel(message.type)}</span>
                   <div className="muted small">{message.channel}</div>
@@ -86,9 +83,11 @@ export default async function OutboxPage(props: PageProps<"/outbox">) {
                   {message.status === "draft" ? (
                     <span className="badge badge-warning">Draft: needs review</span>
                   ) : message.deliveredAt ? (
-                    <span className="badge badge-ok" title={`Accepted by Amazon SES on ${formatDateTime(message.deliveredAt)}`}>
+                    <span className="badge badge-ok" title={`Accepted by Amazon SES on ${formatDateTime(message.deliveredAt, deps.config.timeZone)}`}>
                       Emailed
                     </span>
+                  ) : message.dispatchState === "superseded" ? (
+                    <span className="badge badge-neutral">Superseded</span>
                   ) : message.deliveryError ? (
                     <>
                       <span className="badge badge-blocking">Email not sent</span>

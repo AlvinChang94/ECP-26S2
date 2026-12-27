@@ -1,37 +1,23 @@
-# What: the whole AWS environment for the OrderFlow proof of concept, as code (CloudFormation).
-# Who calls it: `aws cloudformation deploy` (see docs/AWS_DEPLOY.md) and the deploy job in .github/workflows/ci.yml.
-# To extend: add a resource here, give the app's role (InstanceRole) only the permissions it needs, and add an output if the app must know about it.
-#
-# What it builds (docs/ARCHITECTURE.md explains why):
-#   - a VPC with two public subnets (the app server) and two private subnets (the database, no internet access)
-#   - EC2: one Amazon Linux 2023 server running the Next.js app (set up by infra/ec2/setup.sh from the Git repository)
-#   - Amazon RDS for MySQL 8.4: the app's database, encrypted, TLS required, password kept in Secrets Manager
-#   - Amazon S3: a private, encrypted, versioned bucket for the PDFs (POs, proofs of payment, shipping documents)
-#   - Amazon SES: approval links, payment and warehouse messages, and shipment and ship-date alerts
-#   - Amazon EventBridge Scheduler: runs the due jobs (SPR reminders, hand-overs, alerts) every few minutes
-#   - AWS Secrets Manager, an AWS Budgets cost alert, and a CloudWatch alarm that recovers the server if its host fails
+# Deploy identity.yaml and work.yaml first. See infra/deploy-assessment.py.
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Spectra OrderFlow proof of concept (SCCCI x NYP 26S2, PS11). Synthetic demo data, or Spectra's data pack from a private bucket.
+Description: Private OrderFlow web and worker host, MySQL, versioned evidence and budgets.
 
 Parameters:
-  AllowedCidr:
+  StaffPoolArn:
     Type: String
-    Description: Who may open the app on port 3000, for example your own IP followed by /32. The app has no real login, so keep this narrow.
-    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/\d{1,2}$'
-    ConstraintDescription: An IPv4 CIDR such as 203.0.113.25/32.
+    AllowedPattern: 'arn:aws:cognito-idp:ap-southeast-1:[0-9]{12}:userpool/ap-southeast-1_[a-zA-Z0-9]+'
+  WorkQueueArn:
+    Type: String
+    AllowedPattern: 'arn:aws:sqs:ap-southeast-1:[0-9]{12}:[a-zA-Z0-9_-]+'
+  TickQueueArn:
+    Type: String
+    AllowedPattern: 'arn:aws:sqs:ap-southeast-1:[0-9]{12}:[a-zA-Z0-9_-]+'
   SenderEmail:
     Type: String
-    Description: The address OrderFlow sends email from. SES emails it a verification link; click it before testing.
+    Description: Approved initial SES sender. Admins choose the active identity in OrderFlow.
   DemoInbox:
     Type: String
-    Description: Every email goes to this one inbox (the staff and customer addresses in the sample data are made up). Also receives the budget alerts. Must be verified in SES while the account is in the SES sandbox.
-  RepoUrl:
-    Type: String
-    Default: https://github.com/AlvinChang94/ECP-26S2.git
-    Description: Git repository the server clones. It must be readable without a password (public), or the setup fails.
-  RepoBranch:
-    Type: String
-    Default: main
+    Description: Approved test inbox and budget recipient. OrderFlow uses the simulator until an admin chooses this address.
   InstanceType:
     Type: String
     Default: t3.small
@@ -52,10 +38,15 @@ Parameters:
     MinValue: 0
     MaxValue: 35
     Description: Days of automated database backups. 1 suits the AWS free plan (it refuses longer retention); 7 or more on a paid plan.
+  PreserveLegacyJobs:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Retain existing disabled SSM jobs resources during migration. New stacks use only SQS.
   JobsRate:
     Type: String
     Default: rate(5 minutes)
-    Description: How often EventBridge Scheduler runs the due jobs.
+    Description: Interval on the disabled legacy schedule. The active schedule belongs to the work stack.
   MonthlyBudgetUsd:
     Type: Number
     Default: 30
@@ -66,6 +57,7 @@ Parameters:
     Description: Latest Amazon Linux 2023 image (looked up automatically).
 
 Conditions:
+  KeepLegacyJobs: !Equals [!Ref PreserveLegacyJobs, "true"]
   InboxDiffersFromSender: !Not [!Equals [!Ref SenderEmail, !Ref DemoInbox]]
   UseMultiAz: !Equals [!Ref DbMultiAz, "true"]
 
@@ -166,12 +158,11 @@ Resources:
       RouteTableId: !Ref PrivateRouteTable
 
   AppSecurityGroup:
+    # The group description is immutable. Leave its original value to avoid replacing the EC2 interface. No ingress.
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: OrderFlow app server. Port 3000 from AllowedCidr only; no SSH (use Session Manager).
       VpcId: !Ref Vpc
-      SecurityGroupIngress:
-        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, CidrIp: !Ref AllowedCidr, Description: OrderFlow web app }
       SecurityGroupEgress:
         - { IpProtocol: -1, CidrIp: 0.0.0.0/0, Description: "Updates, Git and AWS APIs" }
 
@@ -207,7 +198,7 @@ Resources:
       EngineVersion: "8.4"
       DBInstanceClass: !Ref DbInstanceClass
       AllocatedStorage: "20"
-      StorageType: gp2 # the storage type the free tier covers
+      StorageType: gp2 # preserve the existing volume class
       StorageEncrypted: true
       DBName: orderflow
       MasterUsername: orderflow_admin
@@ -242,7 +233,14 @@ Resources:
         Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
       LifecycleConfiguration:
         Rules:
+          # Keep the original policy on legacy files and releases. The assessment
+          # database records exact version IDs, which must stay available for review.
           - Id: expire-old-versions
+            Prefix: documents/
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+          - Id: expire-old-releases
+            Prefix: releases/
             Status: Enabled
             NoncurrentVersionExpiration: { NoncurrentDays: 30 }
 
@@ -304,7 +302,7 @@ Resources:
   DataPackBucketParameter:
     Type: AWS::SSM::Parameter
     Properties:
-      Name: /orderflow/data-pack-bucket
+      Name: !Sub "/${AWS::StackName}/data-pack-bucket"
       Type: String
       Value: !Ref DataPackBucket
       Description: Private bucket holding Spectra's data pack for the OrderFlow demo
@@ -324,11 +322,17 @@ Resources:
 
   # ------------------------------------------------------------------ secrets
   JobsSecret:
+    Condition: KeepLegacyJobs
     Type: AWS::SecretsManager::Secret
     Properties:
-      Description: Shared secret the scheduled job run sends to /api/jobs/run
+      Description: Retained for previous releases. The SQS worker does not use this secret.
       GenerateSecretString: { PasswordLength: 48, ExcludePunctuation: true }
 
+  RuntimePassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: Least-privilege MySQL login for the assessment database only
+      GenerateSecretString: { PasswordLength: 40, ExcludePunctuation: true }
   ApprovalLinkSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
@@ -355,45 +359,65 @@ Resources:
             Statement:
               - Sid: DocumentsReadWrite
                 Effect: Allow
-                Action: [s3:GetObject, s3:PutObject]
-                Resource: !Sub "${DocumentBucket.Arn}/*"
-              - Sid: DocumentsList
-                # Lets a lookup of a missing file return "not found" instead of "access denied".
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject]
+                Resource: !Sub "${DocumentBucket.Arn}/assessment/*"
+              - Sid: ReadCheckedRelease
                 Effect: Allow
-                Action: s3:ListBucket
-                Resource: !GetAtt DocumentBucket.Arn
-              - Sid: ReadDocumentsWithTextract
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub "${DocumentBucket.Arn}/releases/*"
+              - Sid: VerifyStaff
                 Effect: Allow
-                Action:
-                  - textract:StartDocumentTextDetection
-                  - textract:GetDocumentTextDetection
-                  - textract:StartExpenseAnalysis
-                  - textract:GetExpenseAnalysis
-                Resource: "*"
-              - Sid: DataPackReadOnly
-                # Spectra's data pack: the server may download it, never change or delete it.
+                Action: [cognito-idp:AdminGetUser, cognito-idp:AdminListGroupsForUser]
+                Resource: !Ref StaffPoolArn
+              - Sid: EnrollStaff
                 Effect: Allow
-                Action: [s3:GetObject, s3:ListBucket]
-                Resource: [!GetAtt DataPackBucket.Arn, !Sub "${DataPackBucket.Arn}/*"]
-              - Sid: DataPackBucketName
+                Action: [cognito-idp:AdminCreateUser, cognito-idp:AdminAddUserToGroup]
+                Resource: !Ref StaffPoolArn
+              - Sid: QueueReceipts
                 Effect: Allow
-                Action: ssm:GetParameter
-                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/orderflow/data-pack-bucket"
-              - Sid: SendEmail
+                Action: sqs:SendMessage
+                Resource: !Ref WorkQueueArn
+              - Sid: ReadJobs
                 Effect: Allow
-                Action: [ses:SendEmail]
-                Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
-              - Sid: EmailSettingsPage
-                # The IT administrator's Email settings page: see whether an address is verified, and ask SES to send the
-                # verification email for a new one. Not delete or change identities.
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage]
+                Resource: [!Ref WorkQueueArn, !Ref TickQueueArn]
+              - Sid: NovaProfile
                 Effect: Allow
-                Action: [ses:GetEmailIdentity, ses:CreateEmailIdentity]
-                Resource: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*"
+                Action: bedrock:InvokeModel
+                Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0"
+              - Sid: NovaDestinations
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub "arn:${AWS::Partition}:bedrock:ap-*::foundation-model/amazon.nova-lite-v1:0"
+                Condition:
+                  StringEquals:
+                    bedrock:InferenceProfileArn: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0"
+              - Sid: ManageProviderKeys
+                Effect: Allow
+                Action: [ssm:GetParameter, ssm:PutParameter, ssm:DeleteParameter]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/assessment/ai/openai"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/assessment/ai/anthropic"
+              - Sid: CheckApprovedAddresses
+                Effect: Allow
+                Action: ses:GetEmailIdentity
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SenderEmail}"
+                  - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${DemoInbox}"
+              - Sid: SendTestEmail
+                Effect: Allow
+                Action: ses:SendEmail
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SenderEmail}"
+                  - !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${DemoInbox}"
+                Condition:
+                  ForAllValues:StringEquals:
+                    ses:Recipients: [!Ref DemoInbox, success@simulator.amazonses.com]
               - Sid: ReadOwnSecrets
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource:
-                  - !Ref JobsSecret
+                  - !Ref RuntimePassword
                   - !Ref ApprovalLinkSecret
                   - !GetAtt Database.MasterUserSecret.SecretArn
               - Sid: ReportSetupResult
@@ -416,7 +440,7 @@ Resources:
           - DeviceName: /dev/xvda
             Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
 
-  # A fixed public address, so the app URL (and the approval links already emailed) survive a stop and start.
+  # Preserve the legacy Elastic IP for outbound access. No public inbound rules are required.
   AppElasticIp:
     Type: AWS::EC2::EIP
     DependsOn: VpcGatewayAttachment
@@ -426,7 +450,7 @@ Resources:
   AppInstance:
     Type: AWS::EC2::Instance
     CreationPolicy:
-      # The stack waits until infra/ec2/setup.sh reports that the app is running (installing, seeding and building take a while).
+      # The stack waits for host bootstrap. Release health is verified separately.
       ResourceSignal: { Count: 1, Timeout: PT45M }
     Properties:
       ImageId: !Ref AmiId
@@ -441,28 +465,9 @@ Resources:
       UserData:
         Fn::Base64: !Sub |
           #!/bin/bash
-          # Runs once on first boot. The real work is in infra/ec2/setup.sh in the repository, so it is reviewed and versioned like code.
-          exec >> /var/log/orderflow-setup.log 2>&1
-          report() { /opt/aws/bin/cfn-signal -e "$1" --stack "${AWS::StackName}" --resource AppInstance --region "${AWS::Region}" || true; }
-          dnf install -y git aws-cfn-bootstrap || { report 1; exit 1; }
-          mkdir -p /etc/orderflow
-          cat > /etc/orderflow/stack.env <<'STACK'
-          AWS_REGION=${AWS::Region}
-          S3_BUCKET=${DocumentBucket}
-          SES_FROM_ADDRESS=${SenderEmail}
-          SES_TEST_RECIPIENT=${DemoInbox}
-          DB_HOST=${Database.Endpoint.Address}
-          DB_SECRET_ARN=${Database.MasterUserSecret.SecretArn}
-          JOBS_SECRET_ARN=${JobsSecret}
-          APPROVAL_SECRET_ARN=${ApprovalLinkSecret}
-          APP_BASE_URL=http://${AppElasticIp}:3000
-          REPO_URL=${RepoUrl}
-          REPO_BRANCH=${RepoBranch}
-          STACK
-          sed -i 's/^ *//' /etc/orderflow/stack.env
-          git clone --branch "${RepoBranch}" "${RepoUrl}" /opt/orderflow/app || { report 1; exit 1; }
-          bash /opt/orderflow/app/infra/ec2/setup.sh
-          report $?
+          # The deployer installs the verified release through SSM once the host is online.
+          dnf install -y aws-cfn-bootstrap
+          /opt/aws/bin/cfn-signal -e "$?" --stack "${AWS::StackName}" --resource AppInstance --region "${AWS::Region}"
 
   AppElasticIpAssociation:
     Type: AWS::EC2::EIPAssociation
@@ -486,9 +491,9 @@ Resources:
       AlarmActions: [!Sub "arn:${AWS::Partition}:automate:${AWS::Region}:ec2:recover"]
 
   # ------------------------------------------------------------------ due jobs (Amazon EventBridge Scheduler)
-  # Every few minutes the scheduler asks Systems Manager to run one command on the server, which calls the app's
-  # /api/jobs/run on localhost with the shared secret. Nothing about the jobs endpoint is exposed to the internet.
+  # Preserve the disabled legacy schedule for rollback. db-sync.yaml publishes reminder ticks while the app is running.
   SchedulerRole:
+    Condition: KeepLegacyJobs
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
@@ -510,12 +515,13 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${AppInstance}"
 
   JobsSchedule:
+    Condition: KeepLegacyJobs
     Type: AWS::Scheduler::Schedule
     Properties:
       Description: Runs OrderFlow's due jobs, including shipment document reminders and order ship-date alerts.
       ScheduleExpression: !Ref JobsRate
       FlexibleTimeWindow: { Mode: "OFF" }
-      State: ENABLED
+      State: DISABLED
       Target:
         Arn: !Sub "arn:${AWS::Partition}:scheduler:::aws-sdk:ssm:sendCommand"
         RoleArn: !GetAtt SchedulerRole.Arn
@@ -539,15 +545,21 @@ Resources:
 
 Outputs:
   AppUrl:
-    Description: Open this in a browser from an address inside AllowedCidr.
-    Value: !Sub "http://${AppElasticIp}:3000"
+    Description: Access through a Session Manager port forward.
+    Value: http://localhost:3230
+  DatabaseSecret:
+    Value: !GetAtt Database.MasterUserSecret.SecretArn
+  RuntimeSecret:
+    Value: !Ref RuntimePassword
+  SigningSecret:
+    Value: !Ref ApprovalLinkSecret
   InstanceId:
     Description: For Session Manager (aws ssm start-session --target <id>) and the deploy job.
     Value: !Ref AppInstance
   DocumentBucketName:
     Value: !Ref DocumentBucket
   DataPackBucketName:
-    Description: Upload Spectra's data pack here with `npm run pack:upload`, then run orderflow-reset-demo on the server.
+    Description: Isolated private data pack storage. The assessment service never imports these files.
     Value: !Ref DataPackBucket
   DatabaseEndpoint:
     Value: !GetAtt Database.Endpoint.Address
@@ -555,7 +567,8 @@ Outputs:
     Description: The RDS instance that stores order and shipment records.
     Value: !Ref Database
   JobsScheduleName:
-    Description: The EventBridge schedule that triggers due jobs for this stack.
+    Condition: KeepLegacyJobs
+    Description: Legacy SSM schedule, disabled.
     Value: !Ref JobsSchedule
   SesNote:
     Description: Reminder

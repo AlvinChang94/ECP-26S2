@@ -1,6 +1,7 @@
-// What: the page behind an SPR approval link (story 3). No login: it shows the evidence and takes approve or reject with remarks.
+import { redirect } from "next/navigation";
+import { actorOf, getStaff, requireArea } from "@/app/_lib/session";
 // Who calls it: Janet or her stand-in, by opening the link from the email (in the POC: from the Outbox).
-// To extend: this page sits outside the (app) folder on purpose, so it has no sidebar and needs no persona.
+
 import { readMessages } from "@/app/_lib/forms";
 import { Notices } from "@/components/Notices";
 import { SprEvidencePanel, SprFacts, SprStatusBadge } from "@/components/spr/SprFacts";
@@ -13,7 +14,11 @@ export default async function ApprovePage(props: PageProps<"/approve/[token]">) 
   const { token } = await props.params;
   const searchParams = await props.searchParams;
   const messages = readMessages(searchParams);
-  const view = await openApprovalLink(await getDeps(), decodeURIComponent(token));
+  const deps = await getDeps();
+  const staff = await getStaff();
+  if (!staff) redirect("/auth/login?next=" + encodeURIComponent("/approve/" + token));
+  await requireArea("spr");
+  const view = await openApprovalLink(deps, token, actorOf(staff));
 
   if (view.state === "closed") {
     return (
@@ -30,7 +35,7 @@ export default async function ApprovePage(props: PageProps<"/approve/[token]">) 
               <span>{view.spr.sprNo}</span>
               <SprStatusBadge status={view.spr.status} />
             </div>
-            <SprFacts spr={view.spr} />
+            <SprFacts timeZone={deps.config.timeZone} spr={view.spr} />
           </div>
         ) : null}
       </div>
@@ -44,18 +49,18 @@ export default async function ApprovePage(props: PageProps<"/approve/[token]">) 
         {spr.sprNo}: your decision, {recipient}
       </h1>
       <p className="subtitle">
-        {spr.requestedBy} asks to buy {spr.quantity} x {spr.partNo}. This link works once and expires on {formatDateTime(expiresAt)}.
+        {spr.requestedBy} asks to buy {spr.quantity} x {spr.partNo}. This link works once and expires on {formatDateTime(expiresAt, deps.config.timeZone)}.
       </p>
       <Notices messages={messages} />
 
       <div className="card card-tight" style={{ marginTop: 16 }}>
         <div className="card-title">Request</div>
-        <SprFacts spr={spr} />
+        <SprFacts timeZone={deps.config.timeZone} spr={spr} />
       </div>
 
       <div className="card">
         <h2>Evidence</h2>
-        <SprEvidencePanel spr={spr} evidence={evidence} />
+        <SprEvidencePanel timeZone={deps.config.timeZone} spr={spr} evidence={evidence} />
       </div>
 
       <div className="card">

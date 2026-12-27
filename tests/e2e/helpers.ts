@@ -1,22 +1,23 @@
-// What: small helpers shared by the end-to-end tests: pick a persona, import a PDF from the Inbox, wait for the PDF viewer.
+// What: small helpers shared by the end-to-end tests: open a staff session, upload a PDF, wait for the PDF viewer.
 // Who calls it: the spec files in tests/e2e.
 // To extend: keep helpers to things a person does on screen; assertions belong in the tests themselves.
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 
-export type PersonaId = "sam" | "priya" | "janet" | "farah" | "peter" | "alex";
+export type StaffId = "sam" | "priya" | "janet" | "farah" | "peter" | "alex";
 
-/** Opens the persona picker and signs in as one of the mock staff members. */
-export async function signInAs(page: Page, persona: PersonaId): Promise<void> {
-  await page.goto("/sign-in");
-  await page.getByTestId(`persona-${persona}`).click();
-  await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"));
+/** Use the short-lived fixture issued for this test database. */
+export async function signInAs(page: Page, staff: StaffId): Promise<void> {
+  const sessions = JSON.parse(readFileSync(".e2e/sessions.json", "utf8"));
+  await page.context().addCookies([{ name: "orderflow_session", value: sessions[staff], url: "http://localhost:3217", httpOnly: true, sameSite: "Lax" }]);
+  await page.goto("/");
 }
 
-/** Clicks "Import" on one Inbox row and waits for the document page, where the detected type is shown for confirmation. */
-export async function importFromInbox(page: Page, fileName: string): Promise<void> {
+/** Use the same upload form and role checks as a signed-in staff member. */
+export async function uploadPdf(page: Page, fileName: string): Promise<void> {
   await page.goto("/inbox");
-  const row = page.locator("tr", { hasText: fileName }).first();
-  await row.getByRole("button", { name: "Import" }).click();
+  await page.getByLabel("PDF file").setInputFiles("data/inbox/" + fileName);
+  await page.getByRole("button", { name: "Upload and read" }).click();
   await page.waitForURL("**/documents/**");
 }
 

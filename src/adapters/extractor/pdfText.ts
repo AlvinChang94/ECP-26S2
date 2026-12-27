@@ -1,6 +1,7 @@
 // What: reads the text of a PDF with pdf.js, keeping where each piece of text sits on its page.
 // Who calls it: the default extractor (classifier and layout parser) and the optional LLM extractor.
-// To extend: scanned PDFs need OCR; the optional Textract adapter produces the same positioned-text shape in AWS.
+// The upload reader can fill pages without positioned text from local OCR before assigning evidence IDs.
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { BoundingBox } from "@/domain/documents";
 
 /** One run of text as pdf.js reports it. The box uses page fractions from the top-left corner. */
@@ -16,6 +17,7 @@ export type PdfLine = { page: number; y: number; items: PdfTextItem[] };
 
 export type PdfText = {
   pageCount: number;
+  scanPages?: number[]; // 1-based pages passed to OCR, including pages that yielded no words
   items: PdfTextItem[];
   lines: PdfLine[];
   /** All text joined line by line, for keyword checks. */
@@ -34,36 +36,66 @@ function loadPdfJs(): Promise<PdfJsModule> {
 /** Two items are on the same line when their tops differ by less than this fraction of the page height. */
 const SAME_LINE_TOLERANCE = 0.004;
 
-export async function readPdfText(bytes: Uint8Array): Promise<PdfText> {
+/** Inspect the PDF page tree before accepting its source. No rendering or OCR here. */
+export async function validatePdf(bytes: Uint8Array, maxPages: number) {
+  const pdfjs = await loadPdfJs();
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), verbosity: 0, stopAtErrors: true });
+  try {
+    const pdf = await task.promise;
+    return pdf.numPages > 0 && pdf.numPages <= maxPages;
+  } catch {
+    return false;
+  } finally {
+    await task.destroy();
+  }
+}
+
+type ScanReader = (pdf: PDFDocumentProxy, pages: readonly number[]) => Promise<PdfLine[]>;
+
+export async function readPdfText(bytes: Uint8Array, scan?: ScanReader): Promise<PdfText> {
   const pdfjs = await loadPdfJs();
   // pdf.js takes ownership of the array it is given, so it gets a copy.
-  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes), verbosity: 0, useSystemFonts: false });
-  const pdf = await loadingTask.promise;
+  const loadingTask = pdfjs.getDocument({
+    data: new Uint8Array(bytes), verbosity: 0, useSystemFonts: false, maxImageSize: 12_000_000,
+  });
   const items: PdfTextItem[] = [];
+  const scanPages: number[] = [];
+  let scanLines: PdfLine[] = [];
+  let pageCount: number;
   try {
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    const pdf = await loadingTask.promise;
+    pageCount = pdf.numPages;
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+      const start = items.length;
       const page = await pdf.getPage(pageNumber);
       const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
       for (const item of content.items) {
         if (!("str" in item) || item.str.trim().length === 0) continue;
-        // transform = [a, b, c, d, x, y]: x and y are the start of the text baseline, measured from the bottom-left.
-        const left = Number(item.transform[4]);
-        const baseline = Number(item.transform[5]);
-        const height = item.height > 0 ? item.height : Math.abs(Number(item.transform[3]));
+        // Map the baseline and font axes through the same crop and rotation as PdfViewer.
+        // Text can have its own orientation, independent of the page's Rotate entry.
+        const [a, b, c, d, x, y] = pdfjs.Util.transform(viewport.transform, item.transform);
+        const baseline = Math.hypot(a, b);
+        const vertical = Math.hypot(c, d);
+        if (!baseline || !vertical) continue;
+        const advance = item.width * page.userUnit / baseline;
+        const rise = item.height > 0 ? item.height * page.userUnit / vertical : 1;
+        const dx = a * advance, dy = b * advance, hx = c * rise, hy = d * rise;
+        // Include the descenders below the baseline and clip the result to the visible page.
+        const left = Math.max(0, x + Math.min(0, dx) + Math.min(hx, -0.3 * hx));
+        const right = Math.min(viewport.width, x + Math.max(0, dx) + Math.max(hx, -0.3 * hx));
+        const top = Math.max(0, y + Math.min(0, dy) + Math.min(hy, -0.3 * hy));
+        const bottom = Math.min(viewport.height, y + Math.max(0, dy) + Math.max(hy, -0.3 * hy));
+        if (right <= left || bottom <= top) continue;
         items.push({
-          id: 0,
-          text: item.str.trim(),
-          page: pageNumber,
-          box: {
-            x: left / viewport.width,
-            y: (viewport.height - baseline - height) / viewport.height,
-            width: item.width / viewport.width,
-            height: (height * 1.3) / viewport.height, // a little extra so letters that hang below the line are covered
-          },
+          id: 0, text: item.str.trim(), page: pageNumber,
+          box: { x: left / viewport.width, y: top / viewport.height,
+            width: (right - left) / viewport.width, height: (bottom - top) / viewport.height },
         });
       }
+      if (scan && items.length === start) scanPages.push(pageNumber);
     }
+    if (scan && scanPages.length) scanLines = await scan(pdf, scanPages);
   } finally {
     await loadingTask.destroy();
   }
@@ -78,16 +110,18 @@ export async function readPdfText(bytes: Uint8Array): Promise<PdfText> {
       lines.push({ page: item.page, y: item.box.y, items: [item] });
     }
   }
-  let nextId = 0;
-  for (const line of lines) {
-    line.items.sort((a, b) => a.box.x - b.box.x);
-    for (const item of line.items) item.id = nextId++;
+  for (const line of lines) line.items.sort((a, b) => a.box.x - b.box.x);
+  // Each reader supplies its own within-page order. IDs index the final, merged evidence.
+  if (scanLines.length) {
+    lines.push(...scanLines);
+    lines.sort((a, b) => a.page - b.page);
   }
   const ordered = lines.flatMap((line) => line.items);
+  ordered.forEach((item, index) => { item.id = index; });
   return {
-    pageCount: pdf.numPages,
+    pageCount, scanPages,
     items: ordered,
     lines,
-    fullText: lines.map((line) => line.items.map((item) => item.text).join("  ")).join("\n"),
+    fullText: lines.map((line) => line.items.map((item) => item.text).join(scanPages.includes(line.page) ? " " : "  ")).join("\n"),
   };
 }

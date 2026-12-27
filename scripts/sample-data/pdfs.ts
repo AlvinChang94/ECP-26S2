@@ -212,6 +212,21 @@ export type InvoiceSpec = {
   lines: PricedLine[];
 };
 
+function drawPricedTable(pdf: PdfWriter, lines: PricedLine[], total: string) {
+  const bottom = pdf.table(
+    176,
+    [
+      { header: "Part No", width: 90 },
+      { header: "Description", width: 215 },
+      { header: "Qty", width: 55 },
+      { header: "Unit Price", width: 70 },
+      { header: "Amount", width: 69 },
+    ],
+    lines.map((line) => [line.partNo, line.description, line.quantity, line.unitPrice ?? "", amountText(line) ?? ""]),
+  );
+  pdf.labelValue(330, bottom + 6, "Total", total);
+}
+
 export async function renderInvoice(spec: InvoiceSpec): Promise<RenderedPdf> {
   const pdf = await PdfWriter.create({ title: `Invoice ${spec.invoiceNumber}`, footer: SAMPLE_FOOTER });
   const total = totalText(spec.lines);
@@ -223,18 +238,7 @@ export async function renderInvoice(spec: InvoiceSpec): Promise<RenderedPdf> {
   pdf.labelValue(330, 116, "PO Number", spec.poNumber);
   pdf.labelValue(pdf.left, 132, "Bill To", spec.billTo);
   pdf.labelValue(330, 132, "Currency", spec.currency);
-  const bottom = pdf.table(
-    176,
-    [
-      { header: "Part No", width: 90 },
-      { header: "Description", width: 215 },
-      { header: "Qty", width: 55 },
-      { header: "Unit Price", width: 70 },
-      { header: "Amount", width: 69 },
-    ],
-    spec.lines.map((line) => [line.partNo, line.description, line.quantity, line.unitPrice ?? "", amountText(line) ?? ""]),
-  );
-  pdf.labelValue(330, bottom + 6, "Total", total);
+  drawPricedTable(pdf, spec.lines, total);
   return {
     bytes: await pdf.save(),
     fields: {
@@ -439,18 +443,7 @@ export async function renderVendorPo(spec: VendorPoSpec): Promise<RenderedPdf> {
   pdf.labelValue(pdf.left, 116, "Buyer", SELLER_NAME);
   pdf.labelValue(330, 116, "Currency", spec.currency);
   pdf.labelValue(pdf.left, 132, "Vendor", spec.vendorName);
-  const bottom = pdf.table(
-    176,
-    [
-      { header: "Part No", width: 90 },
-      { header: "Description", width: 215 },
-      { header: "Qty", width: 55 },
-      { header: "Unit Price", width: 70 },
-      { header: "Amount", width: 69 },
-    ],
-    spec.lines.map((line) => [line.partNo, line.description, line.quantity, line.unitPrice ?? "", amountText(line) ?? ""]),
-  );
-  pdf.labelValue(330, bottom + 6, "Total", total);
+  drawPricedTable(pdf, spec.lines, total);
   return {
     bytes: await pdf.save(),
     fields: {

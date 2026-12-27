@@ -1,5 +1,7 @@
 # Testing
 
+> For the current cloud deployment, use [Week 16 architecture and verification](WEEK16.md) and the [operator runbook](AWS_DEPLOY.md). The notes below describe earlier demonstration builds.
+
 How the tests are organised, how to run them, and what they prove. For the checks a person does by hand before a demo, see [MANUAL_TEST.md](MANUAL_TEST.md).
 
 ## Commands
@@ -10,10 +12,12 @@ How the tests are organised, how to run them, and what they prove. For the check
 | `npm run lint` | ESLint with the Next.js rules | ~15 s |
 | `npm test` | Vitest: unit, integration, invariant and golden tests (every `*.test.ts` under `src/` and `tests/`) | ~1 min |
 | `npm run test:golden` | The golden dataset as a printed table: one row per case, accuracy per document type and per flag code | ~10 s |
-| `npm run test:e2e` | Playwright in Chromium: one happy path and one failure path per story, against a freshly seeded and built app | ~1.5 min |
+| `npm run test:e2e` | Chromium tests for all six stories and staff permissions | ~1.5 min |
+| `PLAYWRIGHT_PROFILE=safari npm run test:e2e` | Role administration, Finance, receipt and dropdown tests on desktop WebKit | ~1 min |
+| `PLAYWRIGHT_PROFILE=iphone npm run test:e2e` | The same tests with WebKit emulating an iPhone 15 | ~1 min |
 | `npm run replay` | The KPI replay over six synthetic months (not a test, but it checks that every seeded error is flagged) | ~40 s |
 
-First time only for the end-to-end tests: `npx playwright install chromium`.
+Install the browsers with `npx playwright install chromium webkit`. Run the three profiles one after another. Each invocation rebuilds the test app with a fresh copy of the invoices. The WebKit profiles simulate browsers and do not establish physical-device coverage.
 
 Run one file or one test while working: `npx vitest run src/domain/shipment` or `npx vitest run -t "5 units short"`. Run one golden case: `npm run test:golden -- ship-receipt-short`.
 
@@ -71,7 +75,7 @@ The runner ([scripts/golden-runner.ts](../scripts/golden-runner.ts)) keeps two q
 
 A case **fails** when a document type is wrong, an expected flag is missing, or an unexpected *blocking* flag appears. An extra warning or note is listed but does not fail the case. A wrongly read field is listed under extraction and shows up as a failure only if it changes the flags.
 
-It runs in two ways: inside `npm test` ([tests/golden/golden.test.ts](../tests/golden/golden.test.ts)), and as a readable table with `npm run test:golden`. With `EXTRACTOR=llm` and an API key in `.env`, `npm run test:golden` measures the LLM reader instead.
+It runs in two ways: inside `npm test` ([tests/golden/golden.test.ts](../tests/golden/golden.test.ts)), and as a readable table with `npm run test:golden`. The golden suite exercises the local reader. [Provider integration tests](../tests/integration/applicationAi.test.ts) simulate external responses. See [payment comparisons](ASSESSMENT_CHECKS.md) for separate, explicitly enabled live checks.
 
 ### 3. Integration tests: services with a real database
 
@@ -111,11 +115,11 @@ Tests never share state and never touch `storage/` or `data/navision/export`. Sh
 
 ### 5. End-to-end tests: the screens in a real browser
 
-[tests/e2e](../tests/e2e), one file per story, each with one happy path and one failure path. [playwright.config.ts](../playwright.config.ts) starts the app for them with `npm run e2e:server`, which:
+The [browser tests](../tests/e2e) include a two-tab payment correction and role restrictions. The [Playwright configuration](../playwright.config.ts) starts the app with `npm run e2e:server`. Each run follows these steps.
 
-1. copies `data/navision` and `data/inbox` to a private `.e2e` folder ([scripts/e2e-prepare.ts](../scripts/e2e-prepare.ts)),
-2. seeds a database in `.e2e` with the demo scenario,
-3. builds the app and starts it on port 3217.
+1. Copies the application and synthetic data into [a private workspace](../scripts/e2e-prepare.ts) under `.e2e`.
+2. Seeds its SQLite database and issues [short-lived staff sessions](../scripts/e2e-sessions.ts). The isolated test copy uses a fixture for the Cognito group check. Production builds include no browser test login or account selector.
+3. Builds this copy and starts it on loopback port 3217. Playwright exercises session cookies and permissions. The approval tests check that anonymous requests require sign-in before opening the same link with an approver session.
 
 So the tests never touch your demo database, and they can run while `npm run dev` is open. The tests run one after another in file order on that one seeded scenario; each uses its own order or document so they do not depend on each other's results. On a failure, Playwright keeps a screenshot and a trace in `test-results/` (`npx playwright show-trace <path>`).
 
@@ -123,25 +127,28 @@ So the tests never touch your demo database, and they can run while `npm run dev
 |---|---|---|
 | `story-1-capture.spec.ts` | An Inbox PO is read, highlighted on the PDF and checked against Navision | An unknown document is not routed until a person chooses its type |
 | `story-2-review.spec.ts` | Accept a suggestion, override a price with a reason, approve the preview, PI available, alias remembered | Blocking findings disable the export; an override with no real reason is refused |
-| `story-3-spr.spec.ts` | Pre-filled SPR, Janet approves from the link without logging in, the link then closes | Unknown part fills nothing in; a tampered link is rejected |
+| `story-3-spr.spec.ts` | Pre-filled SPR, the signed-in approver decides from the link, the link then closes | Unknown part fills nothing in; a tampered link is rejected |
+| `staff-admin.spec.ts` | Create, configure, rename and delete an unused role | A non-admin cannot reach user administration |
 | `story-4-payments.spec.ts` | Finance confirms an exact proof; warehouse message in the Outbox | A short payment needs a reason; other roles cannot confirm |
 | `story-5-shipments.spec.ts` | 5 units short and AWB missing are flagged; a resolution is recorded with a name; due-date alert in the Outbox | A resolution without a reason is refused; Finance cannot act |
 | `story-6-dashboard.spec.ts` | ORD-1042 blocked with owner, next action, risk; search, filter, customer update, timeline | No-match search, unknown order is 404, the dashboard has no data entry |
 
 ### 6. The KPI replay
 
-`npm run replay` ([scripts/replay-runner.ts](../scripts/replay-runner.ts)) runs the six-month synthetic history in `data/replay` through the real services on a simulated clock, with simulated staff, and prints four measures against the sample's baseline: order-processing time, error rate, approval turnaround and overdue orders. The report says plainly that the data is synthetic and the staff are simulated, and lists every simulated delay. The report is saved to `reports/kpi-replay.txt`. Change a delay with `npm run replay -- --set reviewMinutes=45`.
+`npm run replay` ([scripts/replay-runner.ts](../scripts/replay-runner.ts)) runs the six-month synthetic history in `data/replay` through the real services on a simulated clock, with simulated staff, and reports order-processing time, error rate, approval turnaround and overdue orders. Only the baseline has timestamps for Navision creation. The [OrderFlow timer](NAVISION_ADAPTER.md#measuring-order-processing) stops at approved export, so the report omits percentage change for that measure. The report says plainly that the data is synthetic and the staff are simulated, and lists every simulated delay. The report is saved to `reports/kpi-replay.txt`. Change a delay with `npm run replay -- --set reviewMinutes=45`.
 
 ### 7. Continuous integration and the AWS checks
+
+The [current release evidence](WEEK16.md#current-aws-release) includes the read-only AWS verification. Run `./infra/orderflow.sh recovery --measure` during an idle, bounded session to collect backend timings. The [catalogue benchmark](ASSESSMENT_CHECKS.md#catalogue-lookup-time) runs locally with `npm run measure:reads`.
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push and pull request: typecheck, lint, `npm test`, the golden test, the Playwright tests, `cfn-lint` on both CloudFormation templates, and a syntax check of the server scripts. The deploy job runs only after all of them pass ([AWS_DEPLOY.md](AWS_DEPLOY.md)).
 
 Checked by hand when the AWS version was built (25 November 2026):
 - `cfn-lint` on `infra/orderflow.yaml` and `infra/github-deploy-role.yaml` for ap-southeast-1 and ap-southeast-2: no errors.
 - MySQL 8.4 in Docker with `require_secure_transport=ON`: the MySQL migration applied over TLS; without the `sslaccept`/`sslcert` parameters Prisma refused (no TLS), which is why the server's `DATABASE_URL` carries them. The full demo seed (109 steps, all six stories) then ran on MySQL, the order dashboard matched the SQLite result exactly, and `POST /api/jobs/run` refused a missing or wrong secret and ran with the right one.
-- Not yet checked: a real deployment to AWS (S3, SES and the scheduler against the real services). That is row A1 of [MANUAL_TEST.md](MANUAL_TEST.md).
+- See the later [Week 16 evidence](WEEK16.md) for EC2, RDS, Cognito, S3, queues, the scheduler and SES simulator checks.
 
-On 3 December 2026, a disposable MySQL 8.4 instance enforced TLS while the full seed and the Story 5 and 6 demo ran. Rerunning initialization preserved the shipment resolution, linked PDF, dashboard status, clock and alert records. The jobs endpoint refused a missing secret and produced both alert types once for the same new order. The local run used filesystem storage and the Outbox. Live AWS service verification follows the [team-stack demo](AWS_DEPLOY.md#demo-stories-5-and-6-on-the-team-stack).
+On 3 December 2026, a disposable MySQL 8.4 instance enforced TLS while the full seed and the Story 5 and 6 demo ran. Rerunning initialization preserved the shipment resolution, linked PDF, dashboard status, clock and alert records. The jobs endpoint refused a missing secret and produced both alert types once for the same new order. The local run used filesystem storage and the Outbox. Live AWS service verification follows the [team-stack demo](WEEK16.md#what-the-assessor-can-see).
 
 ### 8. Spectra's real sample documents (private)
 
@@ -161,6 +168,6 @@ These run only where the private folders exist (`data/Sample data/`, `data/spect
 
 ## What is not tested automatically
 
-- The real AWS services (they are tested with fake clients; the end-to-end check is a deployment, see MANUAL_TEST.md rows A1 to A5).
-- The LLM extractor and the LLM rewording against the real Anthropic API (they are tested with a fake model; running them needs an API key and costs money).
+- The ordinary test suite uses simulated AWS clients. The [operator runbook](AWS_DEPLOY.md) covers the separate Cognito walkthrough, bounded release, read-only recovery and optional service timings.
+- Live OpenAI, Anthropic and Amazon Bedrock calls. Automated tests exercise provider selection, structured output, budgets, fallback and permissions with simulated responses.
 - How the pages look, and anything about a real Navision, a real mailbox or WhatsApp. These are in [MANUAL_TEST.md](MANUAL_TEST.md) or are out of scope for the POC.

@@ -1,6 +1,6 @@
 // What: everything the PO review screen needs: the PO's current values, Navision lookups, flags and the decisions made on them.
 // Who calls it: the order review, preview and detail pages; the export service; the seed and the replay.
-// To extend: a new PO rule goes in src/domain/po/checks.ts. If it needs new Navision data, fetch it in buildPoCheckContext below.
+// To extend: a new PO rule goes in src/domain/po/checks.ts. If it needs new Navision data, fetch it in checkPoBatch below.
 import type { DocumentRow, OrderRow, PoVersionRow } from "@/adapters/db";
 import type { Actor } from "@/domain/audit";
 import { DOCUMENT_SPECS, type DocumentTypeSpec, type ExtractedField } from "@/domain/documents";
@@ -10,11 +10,11 @@ import type { NavCustomer, NavItem } from "@/domain/navision";
 import { checkCustomerPo, checkExportReadiness, type PoCheckContext, type PoLineLookup } from "@/domain/po/checks";
 import { aliasKey } from "@/domain/po/partMatch";
 import { activeLines, type CustomerPo, toCustomerPo } from "@/domain/po/types";
-import { addDays, businessDate } from "@/domain/time";
+import { shiftDate, businessDate } from "@/domain/time";
 import type { Deps } from "./deps";
-import { loadDocumentRow } from "./documents";
+import { loadDocumentRow, loadDocuments } from "./documents";
 import { UserError } from "./errors";
-import { findOpenOrdersByPoNumber, getOrder, listPoVersions } from "./orders";
+import { customerMayMatch, getOrder, listPoVersions } from "./orders";
 
 export type PoReview = {
   order: OrderRow;
@@ -74,40 +74,84 @@ export async function lookupPoLines(
   return { lines, itemsByLine };
 }
 
-/** Looks up in Navision (and the alias memory) everything the PO checks need. Reads only. */
-export async function buildPoCheckContext(
-  deps: Pick<Deps, "db" | "navision">,
-  po: CustomerPo,
-  position: { orderNo: string; version: Pick<PoVersionRow, "previousId" | "customerCardJson"> },
-): Promise<{ context: PoCheckContext; customer: NavCustomer | null; itemsByLine: Record<number, NavItem | null> }> {
-  const customer = po.customerName ? await deps.navision.getCustomerByName(po.customerName) : null;
+type ReviewVersion = Pick<PoVersionRow, "orderNo" | "documentId" | "previousId" | "customerCardJson">;
+type CheckDeps = Pick<Deps, "db" | "navision" | "config">;
 
-  const { lines, itemsByLine } = await lookupPoLines(deps.navision, po, async (partNo) => {
-    const alias = await deps.db.partAlias.findUnique({ where: { fromPartNo: aliasKey(partNo) } });
-    return alias?.toItemNo ?? null;
-  });
+// Shared by the interactive review and the dashboard. The duplicate search
+// deliberately includes orders outside the current dashboard search results.
+async function checkPoBatch(deps: CheckDeps, entries: { version: ReviewVersion; po: CustomerPo }[]) {
+  const numbers = new Set<string>();
+  const parts = new Set<string>();
+  const previousIds: string[] = [];
+  const names: string[] = [];
+  for (const { po, version } of entries) {
+    if (po.poKind === "new" && po.poNumber) numbers.add(po.poNumber);
+    if (po.customerName) names.push(po.customerName);
+    if (version.previousId) previousIds.push(version.previousId);
+    for (const line of activeLines(po)) if (line.partNo) parts.add(aliasKey(line.partNo));
+  }
+  const [customers, aliases, previous, candidates, decisions] = await Promise.all([
+    deps.navision.getCustomersByName(names),
+    parts.size ? deps.db.partAlias.findMany({ where: { fromPartNo: { in: [...parts] } }, select: { fromPartNo: true, toItemNo: true } }) : [],
+    previousIds.length ? deps.db.poVersion.findMany({ where: { id: { in: previousIds } }, select: { id: true, orderNo: true, revision: true } }) : [],
+    numbers.size ? deps.db.order.findMany({ where: { status: "open", poNumber: { in: [...numbers] } },
+      select: { orderNo: true, poNumber: true, customerName: true }, orderBy: { receivedAt: "asc" } }) : [],
+    decisionsFor(deps, "document", entries.map(({ version }) => version.documentId)),
+  ]);
+  const aliasMap = new Map(aliases.map(row => [row.fromPartNo, row.toItemNo]));
+  const previousMap = new Map(previous.map(row => [row.id, row]));
+  const open = new Map<string, typeof candidates>();
+  // RDS uses case-insensitive identifiers, the offline SQLite fixture uses binary comparisons.
+  const mysql = deps.config.databaseUrl.startsWith("mysql:");
+  const key = (no: string) => mysql ? no.trimEnd().normalize("NFD").replace(/\p{M}/gu, "").toUpperCase() : no;
+  for (const row of candidates) {
+    if (!row.poNumber) continue;
+    const number = numbers.size === 1 ? key([...numbers][0]) : key(row.poNumber);
+    const rows = open.get(number) ?? [];
+    rows.push(row);
+    open.set(number, rows);
+  }
+  const results = new Map<string, Pick<PoReview, "customer" | "itemsByLine" | "flags">>();
+  for (const { version, po } of entries) {
+    const customer = po.customerName ? customers.get(po.customerName) ?? null : null;
+    const { lines, itemsByLine } = await lookupPoLines(deps.navision, po, async part => aliasMap.get(aliasKey(part)) ?? null);
+    const matching = po.poKind === "new" && po.poNumber ? open.get(key(po.poNumber)) ?? [] : [];
+    const context: PoCheckContext = {
+      customer, lines, customerCardProposed: version.customerCardJson !== null,
+      sameNumberOrders: matching.filter(order => order.orderNo !== version.orderNo &&
+        customerMayMatch(order.customerName, po.customerName)),
+      previousVersion: version.previousId ? previousMap.get(version.previousId) ?? null : null,
+    };
+    const flags = attachDecisions([...checkCustomerPo(po, context), ...checkExportReadiness(po)], decisions.get(version.documentId) ?? []);
+    results.set(version.documentId, { customer, itemsByLine, flags });
+  }
+  return results;
+}
 
-  const sameNumberOrders =
-    po.poKind === "new" && po.poNumber ? await findOpenOrdersByPoNumber(deps, po.poNumber, po.customerName, position.orderNo) : [];
-
-  const previous = position.version.previousId ? await deps.db.poVersion.findUnique({ where: { id: position.version.previousId } }) : null;
-
-  return {
-    customer,
-    itemsByLine,
-    context: {
-      customer,
-      customerCardProposed: position.version.customerCardJson !== null,
-      lines,
-      sameNumberOrders: sameNumberOrders.map((order) => ({ orderNo: order.orderNo })),
-      previousVersion: previous ? { orderNo: previous.orderNo, revision: previous.revision } : null,
-    },
-  };
+export async function draftFindings(deps: CheckDeps, versions: ReviewVersion[]) {
+  if (!versions.length) return new Map<string, FlagWithDecision[]>();
+  const documents = await loadDocuments(deps, versions.map(v => v.documentId));
+  const checks = await checkPoBatch(deps, versions.map(version => {
+    const document = documents.get(version.documentId);
+    if (!document) throw new UserError('The PO document of ' + version.orderNo + ' is missing.');
+    return { version, po: toCustomerPo(document.values) };
+  }));
+  return new Map([...checks].map(([id, review]) => [id, review.flags]));
 }
 
 export async function listFlagDecisions(deps: Pick<Deps, "db">, entityType: string, entityId: string): Promise<FlagDecisionRecord[]> {
-  const rows = await deps.db.flagDecision.findMany({ where: { entityType, entityId }, orderBy: { at: "asc" } });
-  return rows.map((row) => ({ fingerprint: row.fingerprint, kind: row.kind as FlagDecisionRecord["kind"], reason: row.reason, byName: row.byName, at: row.at }));
+  return (await decisionsFor(deps, entityType, [entityId])).get(entityId) ?? [];
+}
+
+export async function decisionsFor(deps: Pick<Deps, "db">, entityType: string, ids: string[]) {
+  const rows = await deps.db.flagDecision.findMany({ where: { entityType, entityId: { in: ids } }, orderBy: { at: "asc" } });
+  const grouped = new Map<string, FlagDecisionRecord[]>();
+  for (const row of rows) {
+    const decisions = grouped.get(row.entityId) ?? [];
+    decisions.push({ fingerprint: row.fingerprint, kind: row.kind as FlagDecisionRecord["kind"], reason: row.reason, byName: row.byName, at: row.at });
+    grouped.set(row.entityId, decisions);
+  }
+  return grouped;
 }
 
 /** Loads one PO version of an order with its flags. `versionId` defaults to the order's current version. */
@@ -121,9 +165,7 @@ export async function loadPoReview(deps: Pick<Deps, "db" | "navision" | "config"
 
   const loaded = await loadDocumentRow(deps, document);
   const po = toCustomerPo(loaded.values);
-  const { context, customer, itemsByLine } = await buildPoCheckContext(deps, po, { orderNo, version });
-  const decisions = await listFlagDecisions(deps, "document", document.id);
-  const flags = attachDecisions([...checkCustomerPo(po, context), ...checkExportReadiness(po)], decisions);
+  const { customer, itemsByLine, flags } = (await checkPoBatch(deps, [{ version, po }])).get(document.id)!;
 
   return {
     order,
@@ -141,13 +183,13 @@ export async function loadPoReview(deps: Pick<Deps, "db" | "navision" | "config"
     customer,
     itemsByLine,
     canEdit: version.status === "draft" && order.status === "open",
-    suggestedShipDate: businessDate(addDays(order.receivedAt, deps.config.suggestedShipLeadDays)),
+    suggestedShipDate: shiftDate(businessDate(order.receivedAt, deps.config.timeZone), deps.config.suggestedShipLeadDays),
   };
 }
 
 /** Only these roles work on customer POs. Finance and the approver may look but not change. */
 export function requireSalesRole(actor: Actor): void {
   if (actor.role !== "sales" && actor.role !== "system") {
-    throw new UserError("Only a sales team member can change or approve a customer PO. Switch persona to continue.");
+    throw new UserError("Only a sales team member can change or approve a customer PO.");
   }
 }

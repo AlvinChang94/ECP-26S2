@@ -1,17 +1,19 @@
 // What: the page of one order: where it stands (status, owner, next action, tasks), what was exported, deliveries, PO versions, and the timeline.
 // Who calls it: the order dashboard, the Inbox and the review and preview pages link here.
 // To extend: status, owner and next action (story 6) are derived in src/domain/order and shown at the top of this page.
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
 import { requireArea } from "@/app/_lib/session";
-import { type Area, canOpen, canOpenPath } from "@/domain/access";
+import { type Area, canOpen, canOpenPath, mayDownloadPi } from "@/domain/access";
 import { Notices } from "@/components/Notices";
 import { OrderStatusBadge, ShipRiskBadge } from "@/components/OrderBadges";
 import { PageHeader } from "@/components/PageHeader";
 import { Timeline } from "@/components/Timeline";
 import { displayMoney } from "@/domain/money";
 import { formatDate, formatDateTime } from "@/domain/time";
+import { listApprovedExports, mayReadExports } from "@/services/approvedExports";
 import { listOrderTimeline } from "@/services/audit";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
@@ -33,7 +35,7 @@ const STATUS_LABELS: Record<string, string> = {
 export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
   const { orderNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requireArea("orders");
+  const member = await requireArea("orders");
   const deps = await getDeps();
 
   let order;
@@ -44,19 +46,25 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
     throw error;
   }
   const versions = await listPoVersions(deps, orderNo);
-  const documents = await deps.db.document.findMany({ where: { id: { in: versions.map((version) => version.documentId) } } });
+  const documents = await deps.db.document.findMany({ where: { id: { in: versions.map((version) => version.documentId) } }, select: { id: true, fileName: true } });
   const exported = await exportedOrderFile(deps, orderNo);
   const fulfilment = await getFulfilment(deps, orderNo);
-  const timeline = await listOrderTimeline(deps, orderNo);
-  const overview = await getOrderOverview(deps, orderNo);
+  const timeline = (await listOrderTimeline(deps, orderNo)).filter((event) =>
+    member.role === "finance" || (!event.action.startsWith("proof_") && !event.action.startsWith("payment_") && !event.action.startsWith("vendor_payment_")));
+  const overview = await getOrderOverview(deps, order);
   const status = overview.result;
   const current = versions.find((version) => version.id === order.currentPoVersionId);
-  // An order the customer placed by email starts from Spectra's own proforma invoice: it is already in Navision and has no PO versions.
-  const proforma = versions.length === 0 ? await deps.db.document.findFirst({ where: { routedKind: "proforma", routedId: orderNo }, orderBy: { createdAt: "desc" } }) : null;
+  const exportsForOrder = exported && mayReadExports(deps, member) ? await listApprovedExports(deps, member, orderNo) : [];
+  // A PI-only order has no customer PO versions or OrderFlow sales export.
+  const proforma = versions.length === 0
+    ? order.piDocumentId ? { id: order.piDocumentId } : await deps.db.document.findFirst({
+        where: { routedKind: "proforma", routedId: orderNo }, orderBy: [{ confirmedAt: "desc" }, { id: "desc" }], select: { id: true },
+      })
+    : null;
   const open = order.status === "open";
-  // Least privilege: links and buttons appear only for the areas this persona's role uses (src/domain/access.ts).
-  const can = (area: Area): boolean => canOpen(persona.role, area);
-  const canRecordDelivery = open && (persona.role === "sales" || persona.role === "purchase");
+  // Least privilege: links and buttons appear only for the areas this member's role uses (src/domain/access.ts).
+  const can = (area: Area): boolean => canOpen(member, area, deps.config.roleAccess);
+  const canRecordDelivery = open && (member.role === "sales" || member.role === "purchase");
 
   return (
     <>
@@ -64,8 +72,8 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
         title={`${orderNo}: ${order.customerName ?? "customer not read"}`}
         subtitle={
           proforma
-            ? `Ordered without a PO document · started from Spectra's proforma invoice, received ${formatDateTime(order.receivedAt)}`
-            : `Customer PO ${order.poNumber ?? "(number not read)"} · received ${formatDateTime(order.receivedAt)}`
+            ? `Ordered without a PO document · started from Spectra's proforma invoice, received ${formatDateTime(order.receivedAt, deps.config.timeZone)}`
+            : `Customer PO ${order.poNumber ?? "(number not read)"} · received ${formatDateTime(order.receivedAt, deps.config.timeZone)}`
         }
       >
         {proforma && can("inbox") ? (
@@ -83,9 +91,9 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
             {current.kind === "cancellation" ? "Review the cancellation" : "Preview the export"}
           </Link>
         ) : null}
-        {exported ? (
+        {(exported || order.piDocumentId) && mayDownloadPi(member, order.piDocumentId, deps.config.roleAccess) ? (
           <a className="btn btn-secondary" href={`/api/orders/${orderNo}/pi`} data-testid="download-pi">
-            Download PI (PDF)
+            {order.piDocumentId ? "Download original PI (PDF)" : "Download PI (PDF)"}
           </a>
         ) : null}
         {open && can("poReview") ? (
@@ -98,7 +106,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
 
       {order.status === "cancelled" ? (
         <div className="notice notice-warning" data-testid="order-cancelled">
-          Cancelled by {order.cancelledBy} on {formatDateTime(order.cancelledAt)}. Reason: {order.cancelReason}
+          Cancelled by {order.cancelledBy} on {formatDateTime(order.cancelledAt, deps.config.timeZone)}. Reason: {order.cancelReason}
         </div>
       ) : null}
 
@@ -132,10 +140,9 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
             <tr>
               <td className="muted">Promised ship date</td>
               <td>
-                {order.promisedShipDate ? formatDate(order.promisedShipDate) : proforma ? "not in Navision's data for this order" : "not set yet"}
-                {/* An order that starts from Spectra's own PI is already in Navision: its date is kept there and read from there, never typed here. */}
+                {order.promisedShipDate ? formatDate(order.promisedShipDate) : proforma ? "missing from the reference data" : "not set yet"}
                 {!order.promisedShipDate && proforma ? (
-                  <span className="muted"> · It is set on the sales order in Navision; OrderFlow reads it from there.</span>
+                  <span className="muted"> · This date comes from the Navision reference snapshot.</span>
                 ) : status.shipRiskNote ? (
                   <span className="muted"> · {status.shipRiskNote}</span>
                 ) : null}
@@ -166,7 +173,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                   <td>{task.title}</td>
                   <td>{task.assignee}</td>
                   <td className="right">
-                    {canOpenPath(persona.role, task.href) ? <Link href={task.href}>Open</Link> : <span className="muted">their page</span>}
+                    {canOpenPath(member, task.href, deps.config.roleAccess) ? <Link href={task.href}>Open</Link> : <span className="muted">their page</span>}
                   </td>
                 </tr>
               ))}
@@ -195,14 +202,14 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
       <div className="grid-2">
         <div>
           <div className="card card-tight">
-            <div className="card-title">{exported ? "In Navision (last approved export)" : proforma ? "In Navision" : "Not exported yet"}</div>
+            <div className="card-title">{exported ? open ? "Last approved sales order" : "Sales order before cancellation" : proforma ? "From the uploaded proforma invoice" : "Not exported yet"}</div>
             {exported ? (
               <table className="table">
                 <tbody>
                   <tr>
                     <td className="muted">Customer</td>
                     <td>
-                      {exported.customer.name} <span className="muted">({exported.customer.customerNo ?? "new customer card"})</span>
+                      {exported.customer.name} <span className="muted">({exported.customer.customerNo ?? "awaiting Navision customer number"})</span>
                     </td>
                   </tr>
                   <tr>
@@ -222,7 +229,8 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                   <tr>
                     <td className="muted">Proforma invoice</td>
                     <td>
-                      {order.piNumber} <span className="muted">issued {formatDateTime(order.piIssuedAt)}</span>
+                      {order.piDocumentId && can("inbox") ? <Link href={`/documents/${order.piDocumentId}`}>{order.piNumber}</Link> : order.piNumber}
+                      {order.piDocumentId && <> · {order.currency ?? deps.config.fallbackCurrency} {displayMoney(order.totalAmount)}</>} <span className="muted">issued {formatDateTime(order.piIssuedAt, deps.config.timeZone)}</span>
                     </td>
                   </tr>
                 </tbody>
@@ -249,13 +257,28 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                   <tr>
                     <td className="muted">Proforma invoice</td>
                     <td>
-                      {can("inbox") ? <Link href={`/documents/${proforma.id}`}>{order.piNumber}</Link> : order.piNumber} <span className="muted">issued {formatDateTime(order.piIssuedAt)}</span>
+                      {can("inbox") ? <Link href={`/documents/${proforma.id}`}>{order.piNumber}</Link> : order.piNumber} <span className="muted">issued {formatDateTime(order.piIssuedAt, deps.config.timeZone)}</span>
                     </td>
                   </tr>
                 </tbody>
               </table>
             ) : null}
           </div>
+
+          {exported ? (
+            <div className="card stack" data-testid="navision-exports">
+              <h2>Navision exports</h2>
+              <p className="muted">OrderFlow saves approved files for manual handoff. Live posting to Navision is off.</p>
+              {exportsForOrder.map(({ file, kind, approvedAt, approvedBy, referenceVersion }) => (
+                <div key={file} style={{ overflowWrap: "anywhere" }}>
+                  <a href={`/api/orders/${encodeURIComponent(orderNo)}/exports?file=${encodeURIComponent(file)}`} download>
+                    {kind === "cancellation" ? "Cancellation" : kind === "customer_card" ? "Customer card" : "Sales order"} · {file}
+                  </a>
+                  <div className="muted small">{formatDateTime(approvedAt, deps.config.timeZone)} · {approvedBy} · Snapshot <code>{referenceVersion}</code></div>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           {fulfilment ? (
             <div className="card card-tight" data-testid="fulfilment">
@@ -291,6 +314,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                         <td>
                           {line.remaining > 0 ? (
                             <form action={recordDeliveryAction} className="inline-form">
+                              <input type="hidden" name="requestId" value={randomUUID()} />
                               <input type="hidden" name="orderNo" value={orderNo} />
                               <input type="hidden" name="partNo" value={line.itemNo} />
                               <input type="number" name="quantity" min={1} max={line.remaining} placeholder="Qty" aria-label={`Delivered quantity of ${line.itemNo}`} style={{ width: 80 }} required />
@@ -333,7 +357,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
                       <td>{KIND_LABELS[version.kind] ?? version.kind}</td>
                       <td>{STATUS_LABELS[version.status] ?? version.status}</td>
                       <td className="mono">{document ? can("inbox") ? <Link href={`/documents/${document.id}`}>{document.fileName}</Link> : document.fileName : "(missing)"}</td>
-                      <td>{version.exportedAt ? `${formatDateTime(version.exportedAt)} by ${version.exportedBy}` : ""}</td>
+                      <td>{version.exportedAt ? `${formatDateTime(version.exportedAt, deps.config.timeZone)} by ${version.exportedBy}` : ""}</td>
                     </tr>
                   );
                 })}
@@ -344,7 +368,7 @@ export default async function OrderPage(props: PageProps<"/orders/[orderNo]">) {
 
         <div className="card">
           <h2>Timeline</h2>
-          <Timeline entries={timeline} />
+          <Timeline timeZone={deps.config.timeZone} entries={timeline} />
         </div>
       </div>
     </>

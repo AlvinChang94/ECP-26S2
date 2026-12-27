@@ -110,7 +110,7 @@ describe("checkCustomerPo", () => {
         values: poValues({ customerName: "Kathmandu Digital Hub" }),
         ctx: context({ customer: null, customerCardProposed: true }),
         expected: ["NEW_CUSTOMER_CARD@customerName"],
-        reason: /new customer card .* will be written/,
+        reason: /new customer card .* will be saved alongside the order file/,
       },
       {
         name: "DUPLICATE_PO when the PO number was captured before",

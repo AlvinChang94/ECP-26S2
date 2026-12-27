@@ -2,6 +2,9 @@
 // Who calls it: addApproverLeave in src/services/spr.ts. Whether a day is covered is leaveCovering in stateMachine.ts.
 // To extend: a new rule about leave (for example a longest allowed period) goes here, with a test in leave.test.ts.
 
+export const APPROVER_LEAVE_SETTING = "spr.approverLeave";
+export const APPROVER_AWAY_SETTING = "spr.approverAway";
+
 /**
  * What is wrong with leave days the approver picks in the app, or null when they can be saved.
  * Dates are YYYY-MM-DD business days, both included; `today` is the business date now (so leave that already ended is refused).

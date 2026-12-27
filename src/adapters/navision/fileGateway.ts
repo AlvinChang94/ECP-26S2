@@ -4,10 +4,10 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { receiptSummaries, type RecordedArrival, type ReceiptSummary } from "@/domain/shipment/receipts";
 import { sha256OfText } from "@/domain/hash";
 import type {
   NavCustomer,
-  NavGoodsReceipt,
   NavItem,
   NavOpenOrder,
   NavPurchaseOrder,
@@ -21,7 +21,7 @@ import {
   salesOrderFileName,
   serializeExportFile,
 } from "@/domain/po/exportFile";
-import { rankSimilarItems, sameCompany } from "@/domain/po/partMatch";
+import { rankSimilarItems, normalizeCompanyName } from "@/domain/po/partMatch";
 import {
   type ExportApproval,
   ExportConflictError,
@@ -40,23 +40,17 @@ import {
   VendorsFileSchema,
 } from "./schemas";
 
-/**
- * True when the app's Navision is this file-based stand-in, so the Mock Navision page can show its files.
- * It checks a marker, not `instanceof`: the app keeps its adapters in a long-lived cache, and after Next.js reloads the
- * code (npm run dev does on every file change) the cached object belongs to the old copy of the class, so `instanceof`
- * said "no" for every persona until the server was restarted.
- */
-export function isFileNavisionGateway(gateway: NavisionGateway): gateway is FileNavisionGateway {
-  return (gateway as Partial<FileNavisionGateway>).kind === "file-navision";
-}
-
-export class FileNavisionGateway implements NavisionGateway {
-  /** Marker read by isFileNavisionGateway(). */
-  readonly kind = "file-navision";
-
-  constructor(private readonly dir: string) {}
+/** Shared reference matching and export formatting, independent of storage. */
+export abstract class ReferenceGateway implements NavisionGateway {
+  protected abstract read<T>(fileName: string, schema: z.ZodType<T>): Promise<T>;
+  protected abstract readExportedCustomerCards(): Promise<CustomerCardExport[]>;
+  protected abstract writeApproved(relativePath: string, text: string, approval: ExportApproval): Promise<ExportResult>;
 
   // ---------------------------------------------------------------- reads
+
+  async getReferenceSnapshot(): Promise<{ id: string; importedAt: Date } | null> {
+    return null;
+  }
 
   async getItem(itemNo: string): Promise<NavItem | null> {
     const { items } = await this.read("items.json", ItemsFileSchema);
@@ -64,10 +58,15 @@ export class FileNavisionGateway implements NavisionGateway {
     return items.find((item) => item.itemNo === itemNo.trim()) ?? null;
   }
 
-  async getItemByVendorItemNo(vendorItemNo: string): Promise<NavItem | null> {
+  protected async itemsWithCode(code: string): Promise<NavItem[]> {
     const { items } = await this.read("items.json", ItemsFileSchema);
-    // Exact match only, like getItem: the vendor's code as Navision records it.
-    return items.find((item) => item.vendorItemNo === vendorItemNo.trim()) ?? null;
+    return items.filter(item => item.vendorItemNo === code);
+  }
+
+  async getItemByVendorItemNo(vendorItemNo: string, vendorId?: string): Promise<NavItem | null> {
+    const candidates = await this.itemsWithCode(vendorItemNo.trim());
+    const matches = vendorId === undefined ? candidates : candidates.filter(item => item.vendorId === vendorId);
+    return matches.length === 1 ? matches[0] : null;
   }
 
   async searchItems(query: string, limit = 3): Promise<NavItem[]> {
@@ -76,25 +75,33 @@ export class FileNavisionGateway implements NavisionGateway {
   }
 
   async getCustomerByName(name: string): Promise<NavCustomer | null> {
+    return (await this.getCustomersByName([name])).get(name) ?? null;
+  }
+
+  async getCustomersByName(names: string[]): Promise<Map<string, NavCustomer>> {
+    const result = new Map<string, NavCustomer>();
+    if (!names.length) return result;
     const { customers } = await this.read("customers.json", CustomersFileSchema);
-    const known = customers.find((customer) => sameCompany(customer.name, name));
-    if (known) return known;
-    // POC simplification: a customer card we exported counts as an existing customer,
-    // as if Navision had already imported it. It has no customer number yet.
-    for (const card of await this.readExportedCustomerCards()) {
-      if (sameCompany(card.name, name)) {
-        return {
-          customerNo: "(pending import)",
-          name: card.name,
-          address: card.address ?? "",
-          country: card.country ?? "",
-          email: card.email ?? "",
-          paymentTerms: card.paymentTerms,
-          currency: card.currency,
-        };
+    const matches = new Map<string, NavCustomer>();
+    const register = (customer: NavCustomer) => {
+      const key = normalizeCompanyName(customer.name);
+      if (key && !matches.has(key)) matches.set(key, customer);
+    };
+    customers.forEach(register);
+    // Pending customer cards can change independently of the reference snapshot.
+    // Read them at most once per batch and always prefer the ERP customer number.
+    const keys = new Map(names.map(name => [name, normalizeCompanyName(name)]));
+    if ([...keys.values()].some(key => key && !matches.has(key))) {
+      for (const card of await this.readExportedCustomerCards()) {
+        register({ customerNo: null, name: card.name, address: card.address ?? "", country: card.country ?? "",
+          email: card.email ?? "", paymentTerms: card.paymentTerms, currency: card.currency });
       }
     }
-    return null;
+    for (const [name, key] of keys) {
+      const match = matches.get(key);
+      if (match) result.set(name, match);
+    }
+    return result;
   }
 
   async getStock(itemNo: string): Promise<number | null> {
@@ -107,9 +114,19 @@ export class FileNavisionGateway implements NavisionGateway {
     return vendors.find((vendor) => vendor.vendorId === vendorId) ?? null;
   }
 
-  async getGoodsReceipt(poNumber: string): Promise<NavGoodsReceipt | null> {
-    const { goodsReceipts } = await this.read("goodsReceipts.json", GoodsReceiptsFileSchema);
-    return goodsReceipts.find((receipt) => receipt.poNumber === poNumber) ?? null;
+  protected abstract recordedArrivals(poNumbers: string[]): Promise<RecordedArrival[]>;
+
+  async getGoodsReceipt(poNumber: string): Promise<ReceiptSummary | null> {
+    return (await this.getGoodsReceipts([poNumber])).get(poNumber) ?? null;
+  }
+
+  async getGoodsReceipts(poNumbers: string[]): Promise<Map<string, ReceiptSummary>> {
+    if (!poNumbers.length) return new Map();
+    const wanted = new Set(poNumbers);
+    const [{ goodsReceipts }, arrivals] = await Promise.all([
+      this.read("goodsReceipts.json", GoodsReceiptsFileSchema), this.recordedArrivals([...wanted]),
+    ]);
+    return receiptSummaries(goodsReceipts.filter(row => wanted.has(row.poNumber)), arrivals);
   }
 
   async listOpenOrders(): Promise<NavOpenOrder[]> {
@@ -149,11 +166,20 @@ export class FileNavisionGateway implements NavisionGateway {
     return this.writeApproved(`export/salesOrders/${fileName}`, serializeExportFile(order), approval);
   }
 
+}
+
+export class FileNavisionGateway extends ReferenceGateway {
+  constructor(private readonly dir: string) { super(); }
+
+  protected async recordedArrivals(): Promise<RecordedArrival[]> {
+    return [];
+  }
+
   /**
    * The single place that writes into data/navision/export. It refuses to write unless the approval's hash
    * matches the text, so no code path can post something a person did not see in a preview.
    */
-  private async writeApproved(relativePath: string, text: string, approval: ExportApproval): Promise<ExportResult> {
+  protected async writeApproved(relativePath: string, text: string, approval: ExportApproval): Promise<ExportResult> {
     const hash = sha256OfText(text);
     if (!approval || !approval.approvedBy || approval.previewHash !== hash) {
       throw new ExportNotApprovedError(
@@ -171,40 +197,10 @@ export class FileNavisionGateway implements NavisionGateway {
     return { path: relativePath, sha256: hash, alreadyExisted: false };
   }
 
-  // ---------------------------------------------------------------- extras for the "Mock Navision" page (not part of the interface)
-
-  /** Whole master files, for the page that shows what is in mock Navision. A real Navision would not be listed like this. */
-  async listEverything() {
-    return {
-      items: (await this.read("items.json", ItemsFileSchema)).items,
-      customers: (await this.read("customers.json", CustomersFileSchema)).customers,
-      vendors: (await this.read("vendors.json", VendorsFileSchema)).vendors,
-      goodsReceipts: (await this.read("goodsReceipts.json", GoodsReceiptsFileSchema)).goodsReceipts,
-    };
-  }
-
-  /** The files the app has written into export/, newest name last, with their content. */
-  async listExportFiles(): Promise<{ path: string; text: string }[]> {
-    const files: { path: string; text: string }[] = [];
-    for (const folder of ["customerCards", "salesOrders"]) {
-      let names: string[] = [];
-      try {
-        names = (await readdir(path.join(this.dir, "export", folder))).filter((name) => name.endsWith(".json")).sort();
-      } catch {
-        continue; // nothing exported into this folder yet
-      }
-      for (const name of names) {
-        const text = await readTextIfExists(path.join(this.dir, "export", folder, name));
-        if (text !== null) files.push({ path: `export/${folder}/${name}`, text });
-      }
-    }
-    return files;
-  }
-
   // ---------------------------------------------------------------- helpers
 
   /** Reads and checks one JSON file. Read on every call, so editing a file changes the app's answers at once. */
-  private async read<T>(fileName: string, schema: z.ZodType<T>): Promise<T> {
+  protected async read<T>(fileName: string, schema: z.ZodType<T>): Promise<T> {
     const filePath = path.join(this.dir, fileName);
     const text = await readTextIfExists(filePath);
     if (text === null) {
@@ -223,7 +219,7 @@ export class FileNavisionGateway implements NavisionGateway {
     return result.data;
   }
 
-  private async readExportedCustomerCards(): Promise<CustomerCardExport[]> {
+  protected async readExportedCustomerCards(): Promise<CustomerCardExport[]> {
     const folder = path.join(this.dir, "export", "customerCards");
     let names: string[];
     try {

@@ -1,33 +1,17 @@
-// What: the mock sign-in page: pick one of the personas (the deck's five roles, plus the IT administrator).
-// Who calls it: anyone not yet "signed in" is sent here by requirePersona().
-// To extend: personas come from data/navision/staff.json. Add a person there and they appear here.
-import { ROLE_LABELS } from "@/domain/audit";
+import { APP_NAME } from "@/domain/organization";
 import { getDeps } from "@/services/deps";
-import { choosePersonaAction } from "./actions";
 
-export default async function SignInPage() {
-  const deps = await getDeps();
-  const directory = await deps.navision.getStaffDirectory();
-  // The stand-in only acts through approval links, so there is no persona for them.
-  const personas = directory.staff.filter((member) => member.id !== directory.standInId);
-
+export default async function SignInPage({ searchParams }: PageProps<"/sign-in">) {
+  const { auth } = await getDeps();
+  const { denied } = await searchParams;
   return (
-    <div className="centered-page">
-      <h1>Spectra OrderFlow</h1>
-      <p className="subtitle">Choose who you are.</p>
-      <div className="grid-2" style={{ marginTop: 20 }}>
-        {personas.map((member) => (
-          <form key={member.id} action={choosePersonaAction}>
-            <input type="hidden" name="staffId" value={member.id} />
-            <button type="submit" className="persona-card" data-testid={`persona-${member.id}`}>
-              <div className="persona-name">{member.name}</div>
-              <div className="badge badge-info" style={{ margin: "6px 0" }}>
-                {ROLE_LABELS[member.role]}
-              </div>
-            </button>
-          </form>
-        ))}
-      </div>
-    </div>
+    <main className="centered-page staff-login">
+      <div className="staff-mark" aria-hidden="true">S</div>
+      <h1>{APP_NAME}</h1>
+      <p className="subtitle">Sign in with your staff account and authenticator app.</p>
+      {denied && <p role="alert" className="notice notice-error">Sign-in failed. Try again or ask your administrator to check your staff access.</p>}
+      {auth ? <a href="/auth/login" className="btn">Sign in with Amazon Cognito</a>
+        : <p role="alert" className="notice notice-error">Staff sign-in is unavailable. Ask your administrator to configure Cognito.</p>}
+    </main>
   );
 }

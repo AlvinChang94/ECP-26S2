@@ -1,0 +1,41 @@
+"use server";
+
+import { formNumber, formText, runAction } from "@/app/_lib/forms";
+import { actorOf, requireArea } from "@/app/_lib/session";
+import { getDeps } from "@/services/deps";
+import { addStaff, changeStaff, setApprovers } from "@/services/staffAdmin";
+
+const path = "/settings/users";
+
+function profile(form: FormData) {
+  return { name: formText(form, "name"), email: formText(form, "email"), role: formText(form, "role") };
+}
+
+export async function addUser(form: FormData) {
+  const actor = actorOf(await requireArea("settings"));
+  await runAction(path, async () => {
+    const pw = form.get("temporaryPassword");
+    await addStaff(await getDeps(), actor, { ...profile(form), username: formText(form, "username"),
+      mode: formText(form, "mode"), temporaryPassword: typeof pw === "string" ? pw : undefined });
+    return { notice: "User added. No invitation email was sent." };
+  });
+}
+
+export async function updateUser(form: FormData) {
+  const actor = actorOf(await requireArea("settings"));
+  await runAction(path, async () => {
+    const target = { id: formText(form, "id"), revision: formNumber(form, "revision") ?? 0 };
+    const action = formText(form, "action");
+    await changeStaff(await getDeps(), actor, target,
+      action === "disable" || action === "enable" || action === "remove" ? action : profile(form));
+    return { notice: action === "remove" ? "User removed from OrderFlow. Their Cognito account remains." : "User updated." };
+  });
+}
+
+export async function routeApprovals(form: FormData) {
+  const actor = actorOf(await requireArea("settings"));
+  await runAction(path, async () => {
+    await setApprovers(await getDeps(), actor, formText(form, "approverId"), formText(form, "standInId"));
+    return { notice: "SPR routing updated." };
+  });
+}

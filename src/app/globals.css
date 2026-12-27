@@ -4,7 +4,6 @@
 
 :root {
   --navy: #0f2c47;
-  --navy-soft: #1d4266;
   --teal: #197a86;
   --teal-dark: #136069;
   --orange: #c95f24;
@@ -92,12 +91,6 @@ p {
   padding: 0 8px;
 }
 
-.brand-sub {
-  font-size: 11px;
-  color: #9fb6cc;
-  padding: 0 8px 14px;
-}
-
 .nav-group {
   font-size: 11px;
   text-transform: uppercase;
@@ -139,7 +132,7 @@ p {
   background: var(--white);
   border-bottom: 1px solid var(--line);
   padding: 8px 24px;
-  /* The demo clock and "Switch persona" stay at the top while the page scrolls. */
+  /* The clock and staff controls stay at the top while the page scrolls. */
   position: sticky;
   top: 0;
   z-index: 10;
@@ -388,6 +381,8 @@ p {
 }
 
 input[type="text"],
+input[type="email"],
+input[type="password"],
 input[type="date"],
 input[type="number"],
 input[type="search"],
@@ -401,6 +396,28 @@ textarea {
   background: var(--white);
   color: var(--ink);
   max-width: 100%;
+}
+
+/* Safari's default popup button ignores the field padding. Keep the native
+   menu and give its closed control the same vertical spacing as .btn. */
+select:where(:not([multiple], [size])) {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 7px 32px 7px 10px;
+  min-height: 33px;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2344525f' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 6 4.5 4.5L12.5 6'/%3E%3C/svg%3E");
+  background-position: right 10px center;
+  background-size: 16px 16px;
+  background-repeat: no-repeat;
+}
+
+@media (forced-colors: active) {
+  select {
+    appearance: auto;
+    background-image: none;
+    padding-right: 9px;
+  }
 }
 
 input[type="text"]:focus,
@@ -475,21 +492,6 @@ label {
   background: var(--amber-bg);
   color: var(--amber-ink);
   border-color: #ecd091;
-}
-
-.stub {
-  border: 1px dashed #b08a3c;
-  background: #fff8e6;
-  color: #6b4e09;
-  border-radius: 8px;
-  padding: 10px 14px;
-  margin-bottom: 14px;
-}
-
-.stub-label {
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  margin-right: 6px;
 }
 
 /* ---------- document review: PDF on the left, fields on the right ---------- */
@@ -641,30 +643,6 @@ details > summary {
   padding: 40px 20px;
 }
 
-.persona-card {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: var(--white);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 16px;
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 14px;
-  color: var(--ink);
-}
-
-.persona-card:hover {
-  border-color: var(--teal);
-  box-shadow: 0 2px 8px rgba(25, 122, 134, 0.18);
-}
-
-.persona-name {
-  font-size: 16px;
-  font-weight: 700;
-}
-
 @media (max-width: 1000px) {
   .shell {
     grid-template-columns: 1fr;
@@ -683,4 +661,12 @@ details > summary {
   .split-left {
     position: static;
   }
+}
+
+.staff-login { max-width: 460px; padding: 12vh 24px 48px; }
+.staff-login .btn { margin-top: 20px; }
+.staff-mark {
+  display: grid; place-items: center; width: 44px; height: 44px;
+  background: #153455; color: white; font-size: 26px; font-weight: 700;
+  border-radius: 12px; margin-bottom: 22px;
 }

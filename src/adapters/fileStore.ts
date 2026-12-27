@@ -5,9 +5,9 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export interface FileStore {
-  /** Saves bytes under a key such as "documents/ab12...ef.pdf". Saving the same key twice overwrites. */
-  put(key: string, bytes: Uint8Array): Promise<void>;
-  get(key: string): Promise<Uint8Array>;
+  /** Saves bytes under a key such as "documents/ab12...ef.pdf". Versioned stores return the immutable evidence version. */
+  put(key: string, bytes: Uint8Array): Promise<void | string>;
+  get(key: string, version?: string | null): Promise<Uint8Array>;
   exists(key: string): Promise<boolean>;
 }
 

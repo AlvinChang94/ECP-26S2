@@ -2,17 +2,17 @@
 // Who calls it: `npm run seed` / `npm run reset-demo` (Spectra's real documents when data/spectra is on this computer, the synthetic demo otherwise),
 // `npm run seed:spectra` and `npm run seed:synthetic` to choose. To extend: the histories are in scripts/spectra/scenario.ts (+ its private steps) and scripts/seed-scenario.ts.
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { closeSync, openSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { FakeClock } from "../src/adapters/clock";
 import { loadConfig } from "../src/adapters/config";
 import type { Db } from "../src/adapters/db";
-import { EMAIL_SETTINGS_PREFIX } from "../src/adapters/sesNotifier";
+import { EMAIL_SETTINGS_PREFIX } from "../src/adapters/emailPolicy";
 import { pinDemoClock } from "../src/services/clockControl";
-import { buildDeps, CLOCK_OFFSET_SETTING, DEMO_FOCUS_SETTING } from "../src/services/deps";
+import { buildDeps, CLOCK_OFFSET_SETTING } from "../src/services/deps";
 import { generateSampleData } from "./sample-data/generate";
 import { DEMO_NOW } from "./sample-data/master";
-import { seedDemoScenario } from "./seed-scenario";
+import { seedDemoScenario, seedStoredScenario } from "./seed-scenario";
 import { buildSpectraInbox } from "./spectra/inbox";
 import { focusScenario, loadSpectraScenario, seedSpectraScenario } from "./spectra/scenario";
 
@@ -54,9 +54,9 @@ async function emptyDemoDatabase(db: Db): Promise<void> {
   await db.poVersion.deleteMany();
   await db.order.deleteMany();
   await db.document.deleteMany();
-  await db.counter.deleteMany();
+  await db.counter.deleteMany({ where: { NOT: ["anthropic-", "openai-", "bedrock-"].map(prefix => ({ name: { startsWith: prefix } })) } });
   // System settings (every "email." address the IT administrator set) are not demo data: a reset keeps them.
-  await db.appSetting.deleteMany({ where: { NOT: { key: { startsWith: EMAIL_SETTINGS_PREFIX } } } });
+  await db.appSetting.deleteMany({ where: { NOT: [{ key: { startsWith: EMAIL_SETTINGS_PREFIX } }, { key: { startsWith: "application." } }] } });
 }
 
 async function main(): Promise<void> {
@@ -123,7 +123,12 @@ async function main(): Promise<void> {
   }
 
   // 2. Apply migrations before checking if this database has already been initialized.
-  if (!mysql) mkdirSync(path.dirname(config.databaseUrl.slice("file:".length)), { recursive: true });
+  if (!mysql) {
+    const file = config.databaseUrl.slice("file:".length);
+    mkdirSync(path.dirname(file), { recursive: true });
+    // Prisma needs the SQLite file to exist on first deployment. Never truncate a workspace.
+    if (!existsSync(file)) closeSync(openSync(file, "wx", 0o600));
+  }
   // MySQL has its own migrations (prisma/mysql), generated from the same models.
   execSync(mysql ? "npx prisma migrate deploy --config prisma.mysql.config.ts" : "npx prisma migrate deploy", {
     stdio: "inherit",
@@ -132,6 +137,7 @@ async function main(): Promise<void> {
 
   const demoNow = scenario ? scenario.now : DEMO_NOW;
   const clock = new FakeClock(demoNow);
+  config.ai.preferences.provider = "off"; // Seeding must never spend inference credits.
   const deps = buildDeps(config, clock);
   const db = deps.db;
   try {
@@ -156,19 +162,18 @@ async function main(): Promise<void> {
     }
 
     // 4. Replay the scripted history through the real services, on a simulated clock.
-    const report = scenario ? await seedSpectraScenario(deps, clock, scenario) : await seedDemoScenario(deps, clock, path.join(dataDir, "seed"));
+    const replay = initialize && !mysql ? seedStoredScenario : seedDemoScenario;
+    const report = scenario ? await seedSpectraScenario(deps, clock, scenario) : await replay(deps, clock, path.join(dataDir, "seed"));
     console.log(`4. Demo history loaded: ${report}`);
 
     // 5. Pin the demo clock after the whole replay succeeds. Its durable offset also marks completion.
     await pinDemoClock(deps, demoNow);
-    // Remember which story the demo was reset for (the top bar hides demo tools that story does not use).
-    if (focus !== null) await db.appSetting.upsert({ where: { key: DEMO_FOCUS_SETTING }, create: { key: DEMO_FOCUS_SETTING, value: String(focus) }, update: { value: String(focus) } });
   } finally {
     await db.$disconnect();
   }
   const singapore = demoNow.toLocaleString("en-GB", { timeZone: "Asia/Singapore", weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
   console.log(`5. Demo clock set to ${singapore} (Singapore time).`);
-  console.log('Done. Start the app with "npm run dev" and open http://localhost:3000. The demo steps are in docs/DEMO_SCRIPT.md.');
+  console.log("Done. See docs/AWS_DEPLOY.md for local Cognito setup and docs/DEMO_SCRIPT.md for the walkthrough.");
 }
 
 main().catch((error) => {

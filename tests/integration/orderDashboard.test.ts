@@ -3,16 +3,18 @@
 // To extend: the first block loads the whole demo history once (the same steps `npm run seed` runs) and only reads from it until its last test.
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { overrideFlag } from "@/services/poEdit";
+import { loadPoReview } from "@/services/poReview";
 import { listOrderTimeline } from "@/services/audit";
 import { recordDelivery } from "@/services/fulfilment";
 import { confirmDocumentType, ingestDocument } from "@/services/intake";
 import { runDueJobs } from "@/services/jobs";
-import { getOrderDashboard, getOrderOverview } from "@/services/orderDashboard";
+import { getOrderDashboard, getOrderOverview, listOrderOverviews } from "@/services/orderDashboard";
 import { listOutbox } from "@/services/outbox";
 import { confirmPaid } from "@/services/payments";
-import { getShipment, recordResolution } from "@/services/shipments";
+import { getShipment, listShipments, recordResolution, trackShipment } from "@/services/shipments";
 import { seedDemoScenario } from "../../scripts/seed-scenario";
-import { exportedOrder } from "../helpers/flows";
+import { captureCustomerPo, exportedOrder, setShipDate } from "../helpers/flows";
 import { createWorkspace, DATA_DIR, FARAH, PETER, readDataFile, SAM, type TestWorkspace } from "../helpers/workspace";
 
 describe("the seeded demo scenario on the order dashboard", () => {
@@ -92,6 +94,14 @@ describe("the seeded demo scenario on the order dashboard", () => {
     expect(dashboard.rows.map((row) => row.order.orderNo)).toEqual(expected);
   });
 
+  it("keeps native search results identical to the web board when scoring a subset", async () => {
+    for (const search of ["oRd-1042", "  lanka  ", "PI-103", "no such customer"]) {
+      const mobile = await listOrderOverviews(workspace.deps, search);
+      const web = await getOrderDashboard(workspace.deps, { search });
+      expect(mobile).toEqual(web.rows);
+    }
+  });
+
   it("builds the order's timeline from the audit events of every story", async () => {
     const actions = new Set((await listOrderTimeline(workspace.deps, "ORD-1042")).map((entry) => entry.action));
     for (const action of ["document_received", "type_confirmed", "order_created", "export_approved", "spr_created", "spr_approved", "proof_matched", "payment_confirmed", "shipment_created", "shipment_checked", "shipment_assigned", "due_date_alert", "ship_date_alert"]) {
@@ -139,6 +149,66 @@ describe("the seeded demo scenario on the order dashboard", () => {
 
     await recordDelivery(workspace.deps, SAM, { orderNo: "ORD-1042", partNo: "PC-4402", quantity: 100, note: null });
     expect((await getOrderOverview(workspace.deps, "ORD-1042")).result).toMatchObject({ status: "shipped", owner: null, tasks: [] });
+  });
+});
+
+describe("batched PO checks", () => {
+  it("uses the same ordered quantities on outgoing shipments and the dashboard for PI-only orders", async () => {
+    const workspace = createWorkspace();
+    const { deps } = workspace;
+    try {
+      for (const quantity of [17, 22]) {
+        const orderNo = "SO-QUANTITY-" + quantity;
+        const { documentId } = await ingestDocument(deps, SAM, { channel: "upload", sender: null,
+          bytes: readDataFile("golden/files/po-unknown-customer.pdf"), fileName: orderNo + ".pdf" });
+        const route = await confirmDocumentType(deps, SAM, documentId, "proforma_invoice", { typedValues: {
+          piNumber: orderNo, poNumber: "BY EMAIL", customerName: "Lanka Tech Pte Ltd", totalAmount: "100.00",
+          "lines[0].partNo": "CD-77", "lines[0].quantity": String(quantity),
+          "lines[1].partNo": "BANK-CHARGE", "lines[1].quantity": "1",
+        } });
+        expect(route.routedId).toBe(orderNo);
+        await trackShipment(deps, SAM, orderNo);
+        await recordDelivery(deps, SAM, { orderNo, partNo: "CD-77", quantity: 10, note: null });
+      }
+      const [shipments, orders] = await Promise.all([listShipments(deps), listOrderOverviews(deps)]);
+      expect(orders).toHaveLength(2);
+      for (const { order, state, shipments: linked } of orders) {
+        const quantity = Number(order.orderNo.split("-").at(-1));
+        expect(state.fulfilment).toMatchObject({ totalOrdered: quantity, totalDelivered: 10 });
+        expect(linked).toHaveLength(1);
+        expect(linked[0].rows).toMatchObject([{ partNo: "CD-77", ordered: quantity, received: null }]);
+        expect(linked[0].rows).toHaveLength(1);
+        expect(shipments.find(row => row.orderNo === order.orderNo)).toEqual(linked[0]);
+        expect(await getShipment(deps, linked[0].shipment.shipmentNo)).toEqual(linked[0]);
+      }
+    } finally { await workspace.cleanup(); }
+  });
+
+  it("matches the review findings and decisions for every draft in the batch", async () => {
+    const workspace = createWorkspace();
+    try {
+      const { deps } = workspace;
+      const { orderNo } = await captureCustomerPo(deps, "golden/files/po-price-lower.pdf");
+      await setShipDate(deps, orderNo);
+      const price = (await loadPoReview(deps, orderNo)).flags.find(flag => flag.code === "PRICE_MISMATCH")!;
+      await overrideFlag(deps, SAM, { orderNo, fingerprint: price.fingerprint, reason: "Customer contract" });
+      for (const name of ["alias-hyphen", "unknown-customer", "unknown-part", "missing-po-number"]) {
+        await captureCustomerPo(deps, "golden/files/po-" + name + ".pdf");
+      }
+      const board = await getOrderDashboard(deps);
+      const drafts = await deps.db.poVersion.findMany({ where: { status: "draft" } });
+      expect(drafts).toHaveLength(5);
+      for (const draft of drafts) {
+        const review = await loadPoReview(deps, draft.orderNo, draft.id);
+        const row = board.rows.find(entry => entry.order.orderNo === draft.orderNo)!;
+        expect(row.flags.filter(flag => flag.source === "po")).toEqual(review.flags.map(flag => ({
+          code: flag.code, severity: flag.severity, field: flag.field, reason: flag.reason,
+          data: flag.data, source: "po", sourceRef: draft.orderNo, decided: flag.decision !== null,
+        })));
+      }
+    } finally {
+      await workspace.cleanup();
+    }
   });
 });
 

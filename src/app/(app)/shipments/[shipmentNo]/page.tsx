@@ -4,9 +4,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { readMessages } from "@/app/_lib/forms";
+import { randomUUID } from "node:crypto";
 import { requireArea } from "@/app/_lib/session";
-import { canActOnShipment } from "@/domain/access";
+import { canActOnShipment, canOpen } from "@/domain/access";
 import { FlagCard } from "@/components/FlagCard";
+import { NavisionReference } from "@/components/NavisionReference";
 import { Notices } from "@/components/Notices";
 import { PageHeader } from "@/components/PageHeader";
 import { ChecklistBadge, ShipmentStatusBadge } from "@/components/ShipmentBadges";
@@ -16,10 +18,9 @@ import { lineIndexes, lineKey } from "@/domain/fields";
 import { REQUIRED_DOCUMENTS, type ReconciliationRow } from "@/domain/shipment/assess";
 import { describeTimeUntil, formatDateTime } from "@/domain/time";
 import { getDeps } from "@/services/deps";
-import { UserError } from "@/services/errors";
 import { listOutbox, notificationLabel } from "@/services/outbox";
-import { getShipment, listAssignees, listShipmentTimeline, type ShipmentView } from "@/services/shipments";
-import { assignShipmentAction, editShipmentDocumentAction, recordResolutionAction, reopenFindingAction, requestDocumentAction } from "../actions";
+import { findShipment, listAssignees, listShipmentTimeline, shipmentReviewVersion } from "@/services/shipments";
+import { recordArrivalAction, assignShipmentAction, editShipmentDocumentAction, recordResolutionAction, reopenFindingAction, requestDocumentAction } from "../actions";
 
 function quantity(value: number | null) {
   return value === null ? <span className="muted">none yet</span> : value;
@@ -34,27 +35,26 @@ function ResultBadge({ row }: { row: ReconciliationRow }) {
 export default async function ShipmentPage(props: PageProps<"/shipments/[shipmentNo]">) {
   const { shipmentNo } = await props.params;
   const searchParams = await props.searchParams;
-  const persona = await requireArea("shipments");
+  const member = await requireArea("shipments");
   const deps = await getDeps();
 
-  let view: ShipmentView;
-  try {
-    view = await getShipment(deps, shipmentNo);
-  } catch (error) {
-    if (error instanceof UserError) notFound();
-    throw error;
-  }
+  const view = await findShipment(deps, shipmentNo);
+  if (!view) notFound();
   const now = deps.clock.now();
   // Least privilege: an incoming shipment for Spectra's own stock is the purchase team's (src/domain/access.ts).
-  const canAct = canActOnShipment(persona.role, view);
+  const canAct = canActOnShipment(member.role, view);
   const inbound = view.direction === "inbound";
-  const timeline = await listShipmentTimeline(deps, view);
-  const messages = await listOutbox(deps, { entityType: "shipment", entityId: shipmentNo });
-  const assignees = await listAssignees(deps);
+  const evidence = member.role === "purchase" && canOpen(member, "inbox", deps.config.roleAccess);
+  const [timeline, messages, assignees, reviewVersion] = await Promise.all([
+    evidence ? listShipmentTimeline(deps, view) : [],
+    listOutbox(deps, { entityType: "shipment", entityId: shipmentNo }),
+    canAct ? listAssignees(deps, view) : [],
+    canAct ? shipmentReviewVersion(deps, view) : "",
+  ]);
   const exceptions = view.flags.filter((flag) => flag.severity !== "info");
   const notes = view.flags.filter((flag) => flag.severity === "info");
   const dueFlagOpen = view.flags.some((flag) => (flag.code === "DOCUMENT_DUE_SOON" || flag.code === "DOCUMENT_OVERDUE") && flag.decision === null);
-  const withLines = view.documents.filter((entry) => lineIndexes(entry.values).length > 0);
+  const withLines = !evidence ? [] : view.documents.filter((entry) => lineIndexes(entry.values).length > 0);
 
   return (
     <>
@@ -72,7 +72,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
       <div className={dueFlagOpen ? "notice notice-warning" : "notice notice-info"} data-testid="due-date">
         {view.dueAt ? (
           <>
-            Required documents are due on <strong>{formatDateTime(view.dueAt)}</strong> ({describeTimeUntil(view.dueAt, now)}).
+            Required documents are due on <strong>{formatDateTime(view.dueAt, deps.config.timeZone)}</strong> ({describeTimeUntil(view.dueAt, now)}).
             {dueFlagOpen ? " At least one is still missing." : ""}
           </>
         ) : (
@@ -81,7 +81,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
         {view.orderNo ? (
           <>
             {" "}
-            This shipment serves order <Link href={`/orders/${view.orderNo}`}>{view.orderNo}</Link>.
+            This shipment serves order {canOpen(member, "orders", deps.config.roleAccess) ? <Link href={`/orders/${view.orderNo}`}>{view.orderNo}</Link> : view.orderNo}.
           </>
         ) : null}
       </div>
@@ -96,7 +96,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
                 <th className="right">{inbound ? "On vendor PO" : "Ordered"}</th>
                 <th className="right">Invoiced</th>
                 <th className="right">Packing list</th>
-                {inbound ? <th className="right">Received (Navision)</th> : null}
+                {inbound ? <th className="right">Received</th> : null}
                 <th>Result</th>
               </tr>
             </thead>
@@ -123,13 +123,44 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
             </tbody>
           </table>
           <p className="muted small" style={{ padding: "0 16px 12px" }}>
-            {inbound
-              ? view.goodsReceipt
-                ? `Received quantities come from Navision goods receipt ${view.goodsReceipt.grNo}, recorded ${formatDateTime(new Date(view.goodsReceipt.receivedAt))}.`
-                : "Navision has no goods receipt for this vendor PO yet."
+            {inbound ? "Received quantities include all imported receipts and arrivals recorded in OrderFlow."
               : "For a sale, the order, the invoice and the packing list are compared. There is no goods receipt."}{" "}
             Invoice and packing-list quantities are read from the PDFs below.
           </p>
+          {inbound && evidence && view.goodsReceipt && (
+            <details style={{ padding: "0 16px 12px" }} data-testid="receipt-sources">
+              <summary>Where the received quantities came from</summary>
+              <p className="muted small">
+                {view.goodsReceipt.receiptNumbers.length
+                  ? <>Navision receipts · {view.goodsReceipt.receiptNumbers.join(", ")}</>
+                  : "No imported Navision receipts."}
+                {" "}Latest receipt · {formatDateTime(new Date(view.goodsReceipt.receivedAt), deps.config.timeZone)}
+              </p>
+              {view.goodsReceipt.receiptNumbers.length > 0 && <NavisionReference deps={deps} />}
+              <table className="table" aria-label="Received units by source">
+                <thead><tr>
+                  <th>Part</th><th className="right">Navision</th><th className="right">OrderFlow</th><th className="right">Total</th>
+                </tr></thead>
+                <tbody>{view.goodsReceipt.lines.map(line => (
+                  <tr key={line.itemNo}>
+                    <th scope="row" className="mono">{line.itemNo}</th>
+                    <td className="right">{line.importedQty}</td>
+                    <td className="right">{line.recordedQty}</td>
+                    <td className="right">{line.receivedQty}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </details>
+          )}
+          {member.role === "purchase" && view.arrivalItems.length > 0 && <form className="row" style={{ padding: 16 }} action={recordArrivalAction}>
+            <input type="hidden" name="shipmentNo" value={shipmentNo} />
+            <input type="hidden" name="id" value={randomUUID()} />
+            <label>Part
+              <select name="itemNo">{view.arrivalItems.map(item => <option key={item}>{item}</option>)}</select>
+            </label>
+            <label>Units in this delivery<input type="number" name="quantity" min={1} step={1} required /></label>
+            <button className="btn" type="submit">Record arrival</button>
+          </form>}
         </div>
 
         <div className="card card-tight" data-testid="checklist">
@@ -147,13 +178,13 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
                       <ChecklistBadge status={item.status} />
                     </td>
                     <td>
-                      {present.map((entry) => (
+                      {!evidence && present.length > 0 ? "On file with Purchase" : present.map((entry) => (
                         <div key={entry.document.id}>
                           <Link href={`/documents/${entry.document.id}`}>{entry.document.fileName}</Link>
                         </div>
                       ))}
                       {item.status === "pending_check"
-                        ? waiting.map((document) => (
+                        ? !evidence ? "Awaiting Purchase review" : waiting.map((document) => (
                             <div key={document.id}>
                               <Link href={`/documents/${document.id}`}>{document.fileName}</Link> <span className="muted small">arrived, confirm its type</span>
                             </div>
@@ -162,6 +193,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
                       {item.status === "missing" ? (
                         <form action={requestDocumentAction}>
                           <input type="hidden" name="shipmentNo" value={shipmentNo} />
+                          <input type="hidden" name="reviewVersion" value={reviewVersion} />
                           <input type="hidden" name="documentKey" value={item.key} />
                           <button className="btn btn-secondary btn-small" type="submit" disabled={!canAct} data-testid={`request-${item.key}`}>
                             Request document
@@ -174,7 +206,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
               })}
             </tbody>
           </table>
-          {view.documents
+          {evidence && view.documents
             .filter((entry) => entry.type === "goods_receipt")
             .map((entry) => (
               <p className="muted small" style={{ padding: "0 16px" }} key={entry.document.id}>
@@ -188,10 +220,11 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
         <h2>Findings for a person to review</h2>
         {exceptions.length === 0 ? <p className="muted">Nothing needs review: the quantities agree and no required document is missing.</p> : null}
         {exceptions.map((flag) => (
-          <FlagCard key={flag.fingerprint} flag={flag}>
+          <FlagCard timeZone={deps.config.timeZone} key={flag.fingerprint} flag={flag}>
             {flag.decision ? (
               <form action={reopenFindingAction}>
                 <input type="hidden" name="shipmentNo" value={shipmentNo} />
+                <input type="hidden" name="reviewVersion" value={reviewVersion} />
                 <input type="hidden" name="fingerprint" value={flag.fingerprint} />
                 <button className="btn btn-secondary btn-small" type="submit" disabled={!canAct}>
                   Reopen
@@ -200,6 +233,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
             ) : (
               <form action={recordResolutionAction} className="row" style={{ alignItems: "flex-end" }}>
                 <input type="hidden" name="shipmentNo" value={shipmentNo} />
+                <input type="hidden" name="reviewVersion" value={reviewVersion} />
                 <input type="hidden" name="fingerprint" value={flag.fingerprint} />
                 <div className="field" style={{ flex: 1 }}>
                   <label htmlFor={`reason-${flag.fingerprint}`}>What was decided, and why (required)</label>
@@ -213,7 +247,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
                 </div>
                 <div className="field">
                   <button className="btn btn-small" type="submit" disabled={!canAct} data-testid={`resolve-${flag.code}`}>
-                    Record resolution as {persona.name}
+                    Record resolution as {member.name}
                   </button>
                 </div>
               </form>
@@ -221,7 +255,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
           </FlagCard>
         ))}
         {notes.map((flag) => (
-          <FlagCard key={flag.fingerprint} flag={flag} />
+          <FlagCard timeZone={deps.config.timeZone} key={flag.fingerprint} flag={flag} />
         ))}
         {!canAct ? <p className="muted small">Incoming goods for Spectra&apos;s own stock: the purchase team acts on this shipment.</p> : null}
       </div>
@@ -235,9 +269,10 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
           </p>
           <form action={assignShipmentAction} className="row" style={{ alignItems: "flex-end" }}>
             <input type="hidden" name="shipmentNo" value={shipmentNo} />
+            <input type="hidden" name="reviewVersion" value={reviewVersion} />
             <div className="field">
               <label htmlFor="staffId">Assign to a team member</label>
-              <select id="staffId" name="staffId" defaultValue="">
+              <select id="staffId" name="staffId" defaultValue="" required disabled={!assignees.length}>
                 <option value="" disabled>
                   Choose
                 </option>
@@ -249,11 +284,12 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
               </select>
             </div>
             <div className="field">
-              <button className="btn btn-secondary btn-small" type="submit" disabled={!canAct}>
+              <button className="btn btn-secondary btn-small" type="submit" disabled={!assignees.length}>
                 Assign
               </button>
             </div>
           </form>
+          {canAct && !assignees.length ? <p className="muted small">No active team member has access to this shipment.</p> : null}
         </div>
 
         <div className="card" data-testid="shipment-messages">
@@ -263,7 +299,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
             {messages.map((message) => (
               <li key={message.id}>
                 <div className="timeline-time">
-                  {formatDateTime(message.createdAt)} · {notificationLabel(message.type)}
+                  {formatDateTime(message.createdAt, deps.config.timeZone)} · {notificationLabel(message.type)}
                 </div>
                 <div>
                   To {message.toName}: {message.subject}
@@ -291,6 +327,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
               </summary>
               <form action={editShipmentDocumentAction} style={{ marginTop: 8 }}>
                 <input type="hidden" name="shipmentNo" value={shipmentNo} />
+                <input type="hidden" name="reviewVersion" value={reviewVersion} />
                 <input type="hidden" name="documentId" value={entry.document.id} />
                 <table className="table">
                   <thead>
@@ -328,7 +365,7 @@ export default async function ShipmentPage(props: PageProps<"/shipments/[shipmen
 
       <div className="card" data-testid="audit-trail">
         <h2>Audit trail</h2>
-        <Timeline entries={timeline} />
+        {evidence ? <Timeline timeZone={deps.config.timeZone} entries={timeline} /> : <p className="muted">Purchase maintains the document history.</p>}
       </div>
     </>
   );

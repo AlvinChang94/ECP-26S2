@@ -1,0 +1,315 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Optional synthetic email intake. The dedicated receipt rule set is inactive until explicitly selected.
+Parameters:
+  ReceivingDomain:
+    Type: String
+    MaxLength: 190
+    AllowedPattern: '([a-z0-9][a-z0-9-]*\.){2,}[a-z]{2,63}'
+  ApprovedSender:
+    Type: String
+    MaxLength: 254
+    NoEcho: true
+    AllowedPattern: '[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}'
+  ApplicationRole:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9-]+-InstanceRole-[A-Za-z0-9]+'
+
+Resources:
+  RuleSet:
+    Type: AWS::SES::ReceiptRuleSet
+
+  MailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      VersioningConfiguration: { Status: Enabled }
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: short-lived-intake
+            Status: Enabled
+            ExpirationInDays: 15
+            NoncurrentVersionExpiration: { NoncurrentDays: 15 }
+
+  MailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MailBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ses.amazonaws.com }
+            Action: s3:PutObject
+            Resource: !Sub "${MailBucket.Arn}/raw/*"
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/${RuleSet}:receipt-rule/orderflow-pdfs"
+          - Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource: [!GetAtt MailBucket.Arn, !Sub "${MailBucket.Arn}/*"]
+            Condition: { Bool: { "aws:SecureTransport": "false" } }
+
+  Received:
+    Type: AWS::SNS::Topic
+  ReceivedPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref Received]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ses.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref Received
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/${RuleSet}:receipt-rule/orderflow-pdfs"
+
+  Failed:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  MailJobs:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600
+      VisibilityTimeout: 180
+      RedrivePolicy: { deadLetterTargetArn: !GetAtt Failed.Arn, maxReceiveCount: 4 }
+  FailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt Failed.QueueName }]
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      Statistic: Maximum
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+  ConsumerAccess:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub "${AWS::StackName}-staged"
+      Roles: [!Ref ApplicationRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: s3:GetObjectVersion
+            Resource: !Sub "${MailBucket.Arn}/staged/*"
+          - Effect: Allow
+            Action: [sqs:ReceiveMessage, sqs:DeleteMessage]
+            Resource: !GetAtt MailJobs.Arn
+
+  ParserLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 14
+  ParserRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: IsolateMail
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt ParserLogs.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${MailBucket.Arn}/raw/*"
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${MailBucket.Arn}/staged/*"
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: [!GetAtt MailJobs.Arn, !GetAtt Failed.Arn]
+  Parser:
+    Type: AWS::Lambda::Function
+    Properties:
+      Handler: index.handler
+      Runtime: python3.13
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt ParserRole.Arn
+      DeadLetterConfig: { TargetArn: !GetAtt Failed.Arn }
+      LoggingConfig: { LogGroup: !Ref ParserLogs }
+      Environment:
+        Variables:
+          BUCKET: !Ref MailBucket
+          TOPIC: !Ref Received
+          DOMAIN: !Ref ReceivingDomain
+          SENDER: !Ref ApprovedSender
+          QUEUE: !Ref MailJobs
+      Code:
+        ZipFile: |
+          import email.policy
+          import hashlib
+          import json
+          import os
+          import re
+          from email.parser import BytesParser
+          from email.utils import parseaddr
+          import boto3
+
+          s3 = boto3.client("s3")
+          sqs = boto3.client("sqs")
+          bucket, topic = os.environ["BUCKET"], os.environ["TOPIC"]
+          sender = os.environ["SENDER"].lower()
+          aliases = {role + "@" + os.environ["DOMAIN"]: role for role in ("sales", "finance", "purchase")}
+          max_bytes = 15 * 1024 * 1024
+          max_mail = 22 * 1024 * 1024
+
+          def reject(reason):
+              # Leave the raw object isolated for time-limited operator review.
+              print("Quarantined:", reason)
+              return 0
+
+          def stage(notification):
+              receipt, mail = notification["receipt"], notification["mail"]
+              action = receipt["action"]
+              mid = mail["messageId"]
+              if (notification.get("notificationType") != "Received" or
+                  action.get("type") != "S3" or action.get("bucketName") != bucket or
+                  action.get("topicArn") != topic or not re.fullmatch("[A-Za-z0-9_-]{1,120}", mid) or
+                  action.get("objectKey") not in (mid, "raw/" + mid)):
+                  return reject("source")
+              recipients = [a.lower() for a in receipt.get("recipients", [])]
+              if (len(recipients) != 1 or recipients[0] not in aliases or
+                  [a.lower() for a in mail.get("destination", [])] != recipients):
+                  return reject("recipient")
+              role = aliases[recipients[0]]
+              checks = ["spamVerdict", "virusVerdict", "dkimVerdict", "spfVerdict", "dmarcVerdict"]
+              if any(receipt.get(key, {}).get("status") != "PASS" for key in checks):
+                  return reject("verdict")
+              if mail.get("source", "").lower() != sender:
+                  return reject("sender")
+              obj = s3.get_object(Bucket=bucket, Key="raw/" + mid)
+              try:
+                  if obj["ContentLength"] > max_mail:
+                      return reject("oversize")
+                  raw = obj["Body"].read(max_mail + 1)
+                  if len(raw) != obj["ContentLength"]:
+                      raise IOError("Incomplete MIME object")
+              finally:
+                  obj["Body"].close()
+              msg = BytesParser(policy=email.policy.default).parsebytes(raw)
+              if (msg.defects or len(msg.get_all("From", [])) != 1 or len(msg["From"].addresses) != 1 or
+                  parseaddr(str(msg["From"]))[1].lower() != sender):
+                  return reject("header")
+              pending, accepted = [msg], []
+              size = 0
+              for index, part in enumerate(pending):
+                  if index >= 100 or part.defects:
+                      return reject("invalid MIME")
+                  if part.get_content_maintype() == "message":
+                      continue
+                  if part.is_multipart():
+                      pending.extend(part.iter_parts())
+                      continue
+                  if part.get_content_type() not in ("application/pdf", "application/octet-stream"):
+                      continue
+                  name = part.get_filename() or ""
+                  if not name.lower().endswith(".pdf"):
+                      continue
+                  data = part.get_payload(decode=True)
+                  if not data or not data.startswith(b"%PDF-") or part.defects:
+                      return reject("invalid PDF")
+                  size += len(data)
+                  if size > max_bytes or len(accepted) >= 8:
+                      return reject("attachment limits")
+                  clean = re.sub(r"[^a-zA-Z0-9 ._()-]", "_", name[:-4])[:120].strip(" .")
+                  accepted.append((index, (clean or "attachment") + ".pdf", data))
+              if not accepted:
+                  return reject("no eligible attachments")
+              for index, name, data in accepted:
+                  key = f"staged/{role}/{mid}/{index}.pdf"
+                  staged = s3.put_object(Bucket=bucket, Key=key, Body=data, ContentType="application/pdf",
+                      Metadata={"sender": sender, "filename": name}, ServerSideEncryption="AES256")
+                  if not staged.get("VersionId") or staged["VersionId"] == "null":
+                      raise RuntimeError("Mail bucket requires versioning")
+                  work = {"messageId": mid, "index": index, "version": staged["VersionId"], "role": role,
+                          "sha256": hashlib.sha256(data).hexdigest(), "receivedAt": mail["timestamp"]}
+                  sqs.send_message(QueueUrl=os.environ["QUEUE"], MessageBody=json.dumps(work))
+              print("PDFs staged", len(accepted))
+              return len(accepted)
+
+          def handler(event, context):
+              count = 0
+              for record in event["Records"]:
+                  sns = record["Sns"]
+                  if record.get("EventSource") != "aws:sns" or sns.get("TopicArn") != topic:
+                      raise ValueError("Unexpected notification source")
+                  count += stage(json.loads(sns["Message"]))
+              return count
+
+  AllowParser:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Parser
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref Received
+  Subscriber:
+    Type: AWS::SNS::Subscription
+    DependsOn: AllowParser
+    Properties:
+      TopicArn: !Ref Received
+      Protocol: lambda
+      Endpoint: !GetAtt Parser.Arn
+  Receipt:
+    Type: AWS::SES::ReceiptRule
+    DependsOn: [MailBucketPolicy, ReceivedPolicy, Subscriber]
+    Properties:
+      RuleSetName: !Ref RuleSet
+      Rule:
+        Name: orderflow-pdfs
+        Enabled: true
+        ScanEnabled: true
+        TlsPolicy: Require
+        Recipients:
+          - !Sub "sales@${ReceivingDomain}"
+          - !Sub "finance@${ReceivingDomain}"
+          - !Sub "purchase@${ReceivingDomain}"
+        Actions:
+          - S3Action:
+              BucketName: !Ref MailBucket
+              ObjectKeyPrefix: raw/
+              TopicArn: !Ref Received
+
+Outputs:
+  RuleSetName:
+    Value: !Ref RuleSet
+  Bucket:
+    Value: !Ref MailBucket
+  QueueUrl:
+    Value: !Ref MailJobs
+  FailureQueueUrl:
+    Value: !Ref Failed
+  Logs:
+    Value: !Ref ParserLogs

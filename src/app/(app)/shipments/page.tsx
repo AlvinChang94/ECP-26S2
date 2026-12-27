@@ -2,6 +2,7 @@
 // Who calls it: the "Receipts and shipments" link in the sidebar; a shipping document whose reference matched nothing leads here.
 // To extend: the list is built by listShipments() in src/services/shipments.ts; the rules are in src/domain/shipment/assess.ts.
 import Link from "next/link";
+import { canOpen } from "@/domain/access";
 import { readMessages } from "@/app/_lib/forms";
 import { requireArea } from "@/app/_lib/session";
 import { FlagCard } from "@/components/FlagCard";
@@ -23,13 +24,13 @@ function checklistSummary(view: ShipmentView): string {
 
 export default async function ShipmentsPage(props: PageProps<"/shipments">) {
   const searchParams = await props.searchParams;
-  const persona = await requireArea("shipments");
+  const member = await requireArea("shipments");
   const deps = await getDeps();
   const now = deps.clock.now();
   const shipments = await listShipments(deps, now);
-  const unmatched = await listUnmatchedDocuments(deps);
+  const unmatched = member.role === "purchase" && canOpen(member, "inbox", deps.config.roleAccess) ? await listUnmatchedDocuments(deps) : [];
   const tiles = summarizeShipments(shipments, unmatched.length);
-  const canAct = persona.role === "purchase" || persona.role === "sales";
+  const canAct = member.role === "purchase" || member.role === "sales";
 
   return (
     <>
@@ -91,7 +92,7 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
                   </td>
                   <td className="mono nowrap">{view.reference}</td>
                   <td>{view.partyName}</td>
-                  <td className="nowrap">{view.orderNo ? <Link href={`/orders/${view.orderNo}`}>{view.orderNo}</Link> : <span className="muted">none</span>}</td>
+                  <td className="nowrap">{view.orderNo && canOpen(member, "orders", deps.config.roleAccess) ? <Link href={`/orders/${view.orderNo}`}>{view.orderNo}</Link> : view.orderNo ?? <span className="muted">none</span>}</td>
                   <td>
                     {checklistSummary(view)}
                     {topFinding ? <div className="muted small">{topFinding.reason}</div> : null}
@@ -99,7 +100,7 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
                   <td className="nowrap">
                     {view.dueAt ? (
                       <>
-                        {formatDateTime(view.dueAt)}
+                        {formatDateTime(view.dueAt, deps.config.timeZone)}
                         <div className="muted small">{describeTimeUntil(view.dueAt, now)}</div>
                       </>
                     ) : (
@@ -128,7 +129,7 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
         <div className="card" data-testid="unmatched-documents">
           <h2>Documents that match no shipment</h2>
           {unmatched.map((entry) => (
-            <FlagCard key={entry.document.id} flag={{ ...entry.flag, decision: null }}>
+            <FlagCard timeZone={deps.config.timeZone} key={entry.document.id} flag={{ ...entry.flag, decision: null }}>
               <form action={linkDocumentAction} className="row" style={{ alignItems: "flex-end" }}>
                 <input type="hidden" name="documentId" value={entry.document.id} />
                 <span>
@@ -162,7 +163,7 @@ export default async function ShipmentsPage(props: PageProps<"/shipments">) {
             </button>
           </div>
         </form>
-        {!canAct ? <p className="muted small">Only the purchase team or a sales team member can do this. You are signed in as {persona.name}.</p> : null}
+        {!canAct ? <p className="muted small">Only the purchase team or a sales team member can do this. You are signed in as {member.name}.</p> : null}
       </div>
 
     </>

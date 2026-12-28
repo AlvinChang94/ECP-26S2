@@ -17,6 +17,7 @@ export type PdfLine = { page: number; y: number; items: PdfTextItem[] };
 
 export type PdfText = {
   pageCount: number;
+  coverOnly?: boolean;
   scanPages?: number[]; // 1-based pages passed to OCR, including pages that yielded no words
   items: PdfTextItem[];
   lines: PdfLine[];
@@ -50,9 +51,9 @@ export async function validatePdf(bytes: Uint8Array, maxPages: number) {
   }
 }
 
-type ScanReader = (pdf: PDFDocumentProxy, pages: readonly number[]) => Promise<PdfLine[]>;
+type ScanReader = (pdf: PDFDocumentProxy, pages: readonly number[], coverOnly: boolean) => Promise<PdfLine[]>;
 
-export async function readPdfText(bytes: Uint8Array, scan?: ScanReader): Promise<PdfText> {
+export async function readPdfText(bytes: Uint8Array, scan?: ScanReader, scanLimit = Infinity): Promise<PdfText> {
   const pdfjs = await loadPdfJs();
   // pdf.js takes ownership of the array it is given, so it gets a copy.
   const loadingTask = pdfjs.getDocument({
@@ -61,6 +62,7 @@ export async function readPdfText(bytes: Uint8Array, scan?: ScanReader): Promise
   const items: PdfTextItem[] = [];
   const scanPages: number[] = [];
   let scanLines: PdfLine[] = [];
+  let coverOnly = false;
   let pageCount: number;
   try {
     const pdf = await loadingTask.promise;
@@ -95,7 +97,15 @@ export async function readPdfText(bytes: Uint8Array, scan?: ScanReader): Promise
       }
       if (scan && items.length === start) scanPages.push(pageNumber);
     }
-    if (scan && scanPages.length) scanLines = await scan(pdf, scanPages);
+    if (scan && scanPages.length) {
+      coverOnly = scanPages.length > scanLimit;
+      if (coverOnly) {
+        // Keep the scanned cover separate from identifiers in other attachments.
+        items.length = 0;
+        scanPages.length = scanPages[0] === 1 ? 1 : 0;
+      }
+      if (scanPages.length) scanLines = await scan(pdf, scanPages, coverOnly);
+    }
   } finally {
     await loadingTask.destroy();
   }
@@ -119,7 +129,7 @@ export async function readPdfText(bytes: Uint8Array, scan?: ScanReader): Promise
   const ordered = lines.flatMap((line) => line.items);
   ordered.forEach((item, index) => { item.id = index; });
   return {
-    pageCount, scanPages,
+    pageCount, scanPages, coverOnly,
     items: ordered,
     lines,
     fullText: lines.map((line) => line.items.map((item) => item.text).join(scanPages.includes(line.page) ? " " : "  ")).join("\n"),

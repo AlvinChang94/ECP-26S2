@@ -3,11 +3,12 @@
 // To extend: add helpers here. Never use parseFloat, Number() or the + operator on money anywhere else.
 import Decimal from "decimal.js";
 
-/** Accepts "12.40", "2,480.00", "USD 12.40" or "$12.40". Anything else is not money. */
 /** Final fallback for orders without a currency on the order or customer record. */
 export const DEFAULT_CURRENCY = "USD";
 
-const MONEY_PATTERN = /^-?\d+(\.\d+)?$/;
+// Validate separators before removing them. A decimal comma must never multiply an amount by 100.
+const MONEY_PATTERN = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+const QUANTITY_PATTERN = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.0*)?$/;
 const CURRENCY_PREFIX = /^(?:[A-Z]{3}|US\$|S\$|\$)\s*/;
 
 /**
@@ -20,9 +21,9 @@ export function parseMoney(text: string | null | undefined): Decimal | null {
     // A JavaScript number here means a float slipped in somewhere upstream. Refuse it loudly.
     throw new TypeError("Money must be passed as a decimal string, never as a JavaScript number.");
   }
-  const cleaned = text.trim().replace(CURRENCY_PREFIX, "").replace(/,/g, "");
+  const cleaned = text.trim().replace(CURRENCY_PREFIX, "");
   if (!MONEY_PATTERN.test(cleaned)) return null;
-  return new Decimal(cleaned);
+  return new Decimal(cleaned.replace(/,/g, ""));
 }
 
 /** Like parseMoney, but throws when the text is not a valid amount. Use for values we created ourselves. */
@@ -88,9 +89,9 @@ export function marginPercent(sellPrice: string | null, cost: string | null): st
 export function parseQuantity(text: string | null | undefined): number | null {
   if (text === null || text === undefined) return null;
   // Navision prints whole quantities as "308.00" or "308."; a fraction ("17.2") is not a quantity.
-  const cleaned = text.trim().replace(/,/g, "").replace(/\.0*$/, "");
-  if (!/^\d+$/.test(cleaned)) return null;
-  const quantity = Number.parseInt(cleaned, 10);
+  const cleaned = text.trim();
+  if (!QUANTITY_PATTERN.test(cleaned)) return null;
+  const quantity = Number.parseInt(cleaned.replace(/,/g, ""), 10);
   return Number.isSafeInteger(quantity) ? quantity : null;
 }
 

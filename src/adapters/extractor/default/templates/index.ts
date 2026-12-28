@@ -4,7 +4,7 @@
 import type { PdfText } from "../../pdfText";
 import { customerPoWithSupplierBlock } from "./customerPo";
 import { plain, type LayoutTemplate } from "./helpers";
-import { scannedPurchaseOrder, scannedShippingInvoice, scannedTaxInvoice } from "./scans";
+import { purchasePacket, scannedPurchaseOrder, scannedShippingInvoice, scannedTaxInvoice } from "./scans";
 import { arabicTransferStatement, hsbcDocumentaryCreditAdvice, transferSummary } from "./payments";
 import { spectraCommercialInvoice, spectraPackingList, spectraProformaInvoice } from "./spectraNavision";
 import { cargoClearancePermit, houseAirWaybill } from "./transport";
@@ -32,6 +32,11 @@ export function findTemplate(text: PdfText): LayoutTemplate | null {
   const document = plain(text.fullText);
   const cover = text.scanPages?.includes(1)
     ? plain(text.items.filter(item => item.page === 1).map(item => item.text).join(" ")) : "";
+  if (text.coverOnly) {
+    // A vendor-number label alone also occurs on orders addressed to us.
+    const issuer = text.items.some(item => item.page === 1 && item.box.y < 0.1 && item.box.x < 0.4 && /^spectra$/i.test(item.text));
+    return issuer && purchasePacket.markers.every(pattern => pattern.test(cover)) ? purchasePacket : null;
+  }
   return TEMPLATES.find(({ markers, scannedCover }) =>
     markers.every(pattern => pattern.test(scannedCover ? cover : document))) ?? null;
 }

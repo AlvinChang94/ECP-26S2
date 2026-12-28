@@ -17,7 +17,7 @@ async function main() {
   const actor = { id: "farah", name: "Farah Lim", role: "finance" } as const;
   const { bytes } = await renderProofOfPayment({ layout: "B", payerName: "Synthetic", amount: "1,234.00", currency: "USD",
     paymentDate: "2026-12-27", reference: "PI-9101", bankReference: "QUEUE-VERIFY" });
-  const input = { bytes, fileName: "synthetic-queue.pdf", channel: "upload", sender: "Synthetic", requestId: randomUUID(), chosenType: "proof_of_payment" } as const;
+  const input = { bytes, fileName: "synthetic-queue.pdf", wholePdf: false, channel: "upload", sender: "Synthetic", requestId: randomUUID(), chosenType: "proof_of_payment" } as const;
   const { documentId } = await ingestDocument(deps, actor, input);
   assert.equal((await ingestDocument(deps, actor, input)).documentId, documentId);
   for (let i = 0; i < 3; i++) {

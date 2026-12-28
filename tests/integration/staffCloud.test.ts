@@ -10,6 +10,7 @@ import { GET as shipmentDetails } from "@/app/api/v1/shipments/[shipmentNo]/rout
 import { POST as reviewShipment } from "@/app/api/v1/shipments/[shipmentNo]/review/route";
 import { POST as receiveGoods } from "@/app/api/v1/shipments/[shipmentNo]/arrivals/route";
 import { GET as invoice } from "@/app/api/v1/orders/[orderNo]/pi/route";
+import { POST as uploadMobile } from "@/app/api/v1/documents/route";
 import { PUT as confirmMobile } from "@/app/api/v1/documents/[id]/confirmation/route";
 import { GET as documentDetails } from "@/app/api/v1/documents/[id]/route";
 import { GET as approvedFiles } from "@/app/api/v1/orders/[orderNo]/exports/route";
@@ -29,7 +30,7 @@ import { identityConfig, type Cognito, type VerifiedIdentity } from "@/adapters/
 import { groundedFields, paymentSpans, proposePayment, reviewScanFields } from "@/adapters/extractor/paymentAi";
 import { readPdfText } from "@/adapters/extractor/pdfText";
 import { mayReadDocument, canOpen, defaultAccess, landingPath } from "@/domain/access";
-import { addStaff, changeRole, changeStaff, createRole, savePermissions, setApprovers } from "@/services/staffAdmin";
+import { addStaff, changeRole, changeStaff, createRole, resetStaffPassword, savePermissions, setApprovers } from "@/services/staffAdmin";
 import { withApplicationSettings } from "@/services/applicationSettings";
 import { bearerStaff, finishLogin, startLogin, webStaff } from "@/services/identity";
 import { confirmDocumentType, ingestDocument, listDocuments, removeDocument } from "@/services/intake";
@@ -86,6 +87,63 @@ describe("in-app user and role administration", () => {
     await changeRole(deps, admin, { id: role.id, revision: 2 }, "delete");
     await changeRole(deps, admin, { id: "finance", revision: 1 }, "delete");
     expect(canOpen("finance", "payments", (await withApplicationSettings(deps)).config.roleAccess)).toBe(false);
+  });
+
+  it("checks admin authority, active status, self and revision before calling Cognito", async () => {
+    const deps = await directory();
+    const reset = vi.fn(async () => "reset" as const);
+    deps.auth.resetPassword = reset;
+    const target = { id: await addStaff(deps, admin, enrollment), revision: 1 };
+    await expect(resetStaffPassword(deps, SAM, target)).rejects.toThrow(/administrator/);
+    await expect(resetStaffPassword(deps, { ...admin, id: target.id }, target)).rejects.toThrow(/access has changed/);
+    await expect(resetStaffPassword(deps, admin, { id: "alex", revision: 1 })).rejects.toThrow(/another administrator/);
+    await expect(resetStaffPassword(deps, admin, { ...target, revision: 2 })).rejects.toThrow(/Reload/);
+    await changeStaff(deps, admin, target, "disable");
+    await expect(resetStaffPassword(deps, admin, { ...target, revision: 2 })).rejects.toThrow(/Enable/);
+    expect(reset).not.toHaveBeenCalled();
+  });
+
+  it("revokes web and bearer access and audits password changes without storing secrets", async () => {
+    const deps = await directory();
+    const { auth, db } = deps;
+    const id = await addStaff(deps, admin, enrollment);
+    await changeStaff(deps, admin, { id, revision: 1 }, { ...enrollment, role: "finance" });
+    const claims = { ...identity(), subject: enrollment.username, groups: ["purchase"] };
+    await db.staffBinding.update({ where: { staffId: id }, data: { validFrom: new Date(0) } });
+    auth.verifyAccess = auth.exchange = async () => claims;
+    const login = await startLogin(db, auth, null);
+    const session = await finishLogin(db, auth, login.cookie, new URL(login.location).searchParams.get("state")!, "code");
+    expect(await bearerStaff(db, auth, "Bearer token")).toMatchObject({ id });
+    expect(await webStaff(db, auth, session!.session)).toMatchObject({ id });
+    const reset = vi.fn<NonNullable<Cognito["resetPassword"]>>().mockResolvedValueOnce("reset").mockResolvedValueOnce("reissued");
+    auth.resetPassword = reset;
+    const first = await resetStaffPassword(deps, admin, { id, revision: 2 });
+    expect(first.outcome).toBe("reset");
+    expect(first.password).toMatch(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z0-9])\S{14,256}$/);
+    expect(reset).toHaveBeenCalledWith({ issuer: config.issuer, username: enrollment.username, subject: enrollment.username,
+      role: "purchase" }, first.password);
+    expect(await db.staffSession.count({ where: { staffId: id } })).toBe(0);
+    expect(await bearerStaff(db, auth, "Bearer token")).toBeNull();
+    await expect(resetStaffPassword(deps, admin, { id, revision: 2 })).rejects.toThrow(/Reload/);
+    const second = await resetStaffPassword(deps, admin, { id, revision: 3 });
+    expect(second.outcome).toBe("reissued");
+    expect(second.password).not.toBe(first.password);
+    const events = await db.auditEvent.findMany({ where: { entityId: id, actorId: "alex" } });
+    expect(events.map(e => e.summary)).toEqual(expect.arrayContaining([expect.stringContaining("reset the Cognito"),
+      expect.stringContaining("reissued a temporary")]));
+    const stored = JSON.stringify([events, await db.staffBinding.findMany()]);
+    for (const value of [first.password, second.password]) expect(stored).not.toContain(value);
+  });
+
+  it("rejects identity drift and redacts Cognito errors without reporting a successful reset", async () => {
+    const deps = await directory();
+    const target = { id: await addStaff(deps, admin, enrollment), revision: 1 };
+    deps.auth.resetPassword = async () => null;
+    await expect(resetStaffPassword(deps, admin, target)).rejects.toThrow(/linked Cognito/);
+    deps.auth.resetPassword = async (_, password) => { throw new Error("sensitive details " + password); };
+    await expect(resetStaffPassword(deps, admin, target)).rejects.toThrow(/^Cognito could not confirm the change\. Reload and issue a fresh password before sharing it\.$/);
+    expect(await deps.db.staffBinding.findUnique({ where: { staffId: target.id } })).toMatchObject({ revision: 1 });
+    expect(await deps.db.auditEvent.count({ where: { entityId: target.id } })).toBe(1);
   });
 
   it("keeps group checks independent of the configured role, ends old sessions, and never persists credentials", async () => {
@@ -283,6 +341,36 @@ describe("approved Navision files", () => {
 });
 
 describe("mobile workflow settings and order details", () => {
+  it("honours local-only mobile uploads when a provider is configured", async () => {
+    const deps = workspace.deps;
+    deps.auth = cognito();
+    deps.config.ai.managed = ["openai"];
+    deps.config.ai.key = () => "synthetic";
+    deps.config.queueUrl = "test-queue";
+    vi.spyOn(services, "getDeps").mockResolvedValue(deps);
+    await deps.db.staffBinding.create({ data: { issuer: config.issuer, subject: "sub", username: "staff", staffId: "farah",
+      name: "Farah", email: "farah@example.org", role: "finance", validFrom: new Date(0) } });
+    const bytes = new Uint8Array(await proof());
+    for (const option of ["true", "invalid", undefined]) {
+      const body = new FormData();
+      body.set("file", new Blob([bytes], { type: "application/pdf" }), "proof.pdf");
+      if (option) body.set("localOnly", option);
+      const request = new Request("http://localhost/api/v1/documents", { body, method: "POST",
+        headers: { Authorization: "Bearer test", "Idempotency-Key": "receive-" + option } });
+      request.headers.set("content-length", String((await request.clone().arrayBuffer()).byteLength));
+      const response = await uploadMobile(request);
+      if (option === "invalid") { expect(response.status).toBe(400); continue; }
+      expect(response.status).toBe(202);
+      const { id } = await response.json();
+      const row = await deps.db.document.findUniqueOrThrow({ where: { id } });
+      expect(row).toMatchObject({ wholePdf: !option, pdfProvider: option ? null : "openai" });
+      if (option) {
+        await readReceipt(deps, id);
+        expect(await deps.db.aiReading.count()).toBe(0);
+      }
+    }
+  });
+
   it("confirms a reviewed upload once on retry, refuses silent reclassification and respects ownership", async () => {
     const deps = workspace.deps;
     const { documentId: id } = await ingestDocument(deps, SAM, { fileName: "order.pdf", sender: null,
@@ -315,6 +403,35 @@ describe("mobile workflow settings and order details", () => {
     expect(await deps.db.order.count()).toBe(1);
     expect(await deps.db.auditEvent.count({ where: { action: "type_confirmed", entityId: id } })).toBe(1);
     expect(await deps.db.poVersion.count()).toBe(1);
+  });
+
+  it("shows mobile drafts apart from evidence and accepts the twentieth reviewed line once", async () => {
+    const deps = workspace.deps;
+    deps.auth = cognito();
+    vi.mocked(deps.auth.verifyAccess).mockResolvedValue({ ...identity(), groups: ["purchase"] });
+    vi.spyOn(services, "getDeps").mockResolvedValue(deps);
+    await deps.db.staffBinding.create({ data: { issuer: config.issuer, subject: "sub", username: "staff", staffId: "peter",
+      name: "Peter", email: "peter@example.org", role: "purchase", validFrom: new Date(0) } });
+    const { documentId: id } = await ingestDocument(deps, PETER,
+      { bytes: readDataFile("golden/files/doc-vendor-po.pdf"), fileName: "upload.pdf", channel: "upload", sender: null });
+    const draft = { "lines[19].partNo": { value: "AB-1", page: 1 } };
+    await deps.db.document.update({ where: { id }, data: { wholePdf: true, processing: "ready", detectedType: "vendor_po",
+      pdfDraftJson: JSON.stringify(draft), extractorName: "OpenAI · full PDF" } });
+    const headers = { Authorization: "Bearer test", "Content-Type": "application/json" };
+    const context = { params: Promise.resolve({ id }) };
+    const details = async () => (await documentDetails(new Request("http://localhost/", { headers }), context)).json();
+    const submit = (typedValues?: Record<string, string>) => confirmMobile(new Request("http://localhost/", {
+      method: "PUT", headers, body: JSON.stringify({ type: "vendor_po", typedValues }),
+    }), context);
+    expect(await details()).toMatchObject({ draft, highlights: [], manualEntryRequired: true, values: {} });
+    expect((await submit()).status).toBe(422);
+    for (const key of ["lines[20].partNo", "lines[01].partNo"]) {
+      expect((await submit({ [key]: "X" })).status).toBe(400);
+    }
+    const values = { poNumber: "PO-99", "lines[19].partNo": "AB-2" };
+    expect((await submit(values)).status).toBe(200);
+    expect((await submit(values)).status).toBe(200);
+    expect(await details()).toMatchObject({ draft: null, values, confirmedType: "vendor_po" });
   });
 
   it("accepts manual mobile entries only for unreadable PDFs and detects conflicting retries", async () => {
@@ -374,7 +491,7 @@ describe("mobile workflow settings and order details", () => {
     expect(await (await profile(request)).json()).toEqual({
       id: "farah", name: "Farah", role: "finance", roleId: "finance", roleName: "Finance", areas: deps.config.roleAccess.finance,
       timeZone: "Asia/Tokyo", fallbackCurrency: "JPY", navision: null,
-      uploads: { types: ["proof_of_payment"], maxBytes: 6 * 1024 * 1024, maxPages: 12, confidenceThreshold: 81 },
+      uploads: { types: ["proof_of_payment"], pdfProvider: null, maxDraftLines: 20, maxBytes: 6 * 1024 * 1024, maxPages: 12, confidenceThreshold: 81 },
     });
     expect((await document(documentId)).status).toBe(404);
     expect(await (await document(received.documentId)).json()).toMatchObject({ detectedConfidence: 80, suggestedType: null });

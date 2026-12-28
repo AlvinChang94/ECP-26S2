@@ -141,6 +141,12 @@ The additional draft experiment copies a synthetic draft into separate orders wi
 
 In the local `npm run measure:reads` run, the median time for 1,000 exact item numbers and 1,000 vendor codes across 10,000 synthetic products fell from 106.39 ms to 0.63 ms after [indexing the immutable snapshot](../src/adapters/navision/storedGateway.ts). The script verifies every match and rejects any database call during the lookup loop. It warms both methods and measures five batches after one warm-up batch. Loading, validating and indexing the snapshot, HTTP and AWS latency are excluded. The existing Prisma operation counts stayed the same.
 
+## Whole PDF review
+
+On 28 December 2026, [integration tests](../tests/integration/applicationAi.test.ts) covered the nine supported document types with simulated provider responses. They check that the draft is separate from business values until review and each confirmed document reaches its intended workflow. The [browser test](../tests/e2e/pdf-review.spec.ts) corrects a vendor PO reference and adds a line in Chromium and desktop and mobile WebKit.
+
+A separate isolated run on the Mac and EC2 used a synthetic 12-page payment PDF. A simulated OpenAI response let us verify that one request included the original bytes, a repeated upload with the same key reused the receipt, and reviewing the draft left payment unconfirmed. EC2 used a private network namespace and disposable SQLite storage. This checks the application flow. It does not measure provider accuracy on handwriting.
+
 ## Mixed PDF and manual entry
 
 On 28 December 2026 the [isolated Cognito walkthrough](../scripts/aws/journey.ts) uploaded a [six-page synthetic proof](../scripts/aws/scan-fixture.ts) with a searchable cover, one image of a payment slip and four searchable annexes. The web service read only page 2 with OCR. Finance selected the type with an access token. The API returned USD 1,240.00 and a page 2 highlight with the original page coordinates. AI was paused. Before the fix, the same PDF returned blank amount and currency fields.

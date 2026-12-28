@@ -146,7 +146,7 @@ async function run() {
         const { bytes } = await renderProofOfPayment({ layout: "A", payerName: journey ? "Lanka Tech Pte Ltd" : "Synthetic", amount: journey ? "62.00" : "1,234.00",
           currency: "USD", paymentDate: businessDate(new Date()), reference: journey ? order.replace("ORD-", "PI-") : "PI-9101", bankReference: "SMOKE" });
         const upload = await page.request.post(origin + "/api/documents/upload", { headers: { Origin: origin }, maxRedirects: 0,
-          multipart: { file: { name: Username + ".pdf", mimeType: "application/pdf", buffer: Buffer.from(bytes) } } });
+          multipart: { localOnly: "yes", file: { name: Username + ".pdf", mimeType: "application/pdf", buffer: Buffer.from(bytes) } } });
         assert.equal(upload.status(), 303);
         proofId = /^\/documents\/([a-z0-9-]+)/.exec(upload.headers().location)?.[1] ?? "";
         assert(proofId, "Upload did not return a document");

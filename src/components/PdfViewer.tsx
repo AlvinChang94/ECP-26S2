@@ -4,6 +4,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 export type PdfHighlight = {
   key: string;
@@ -34,6 +35,7 @@ export function PdfViewer({ fileUrl, highlights, selectedKey }: { fileUrl: strin
     async function draw(): Promise<void> {
       // pdf.js needs browser features, so it is imported here (in the browser) and not at the top of the file.
       const pdfjs = await import("pdfjs-dist");
+      if (cancelled) return;
       pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs"; // copied to public/ by `npm install`
       const loadingTask = pdfjs.getDocument({ url: fileUrl });
       cleanup = () => void loadingTask.destroy();
@@ -47,9 +49,10 @@ export function PdfViewer({ fileUrl, highlights, selectedKey }: { fileUrl: strin
         loadedPages.push({ page, viewport: page.getViewport({ scale }) });
       }
       if (cancelled) return;
-      // First tell React how many pages there are, so the <canvas> elements exist; then draw into them.
-      setPages(loadedPages.map(({ viewport }) => ({ width: viewport.width, height: viewport.height })));
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      // WebKit can run the next animation frame before React commits the canvas refs.
+      // Commit the page list once before passing the canvases to PDF.js.
+      const sizes = loadedPages.map(({ viewport }) => ({ width: viewport.width, height: viewport.height }));
+      flushSync(() => setPages(sizes));
       for (let index = 0; index < loadedPages.length; index++) {
         const canvas = canvases.current[index];
         if (cancelled || !canvas) return;

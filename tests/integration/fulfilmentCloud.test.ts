@@ -13,7 +13,7 @@ import { purchaseForReview, reviewPurchase, recordArrival } from "@/services/pur
 import { StoredGateway, importSnapshot, snapshotSchema } from "@/adapters/navision/storedGateway";
 import { buildDeps, type Deps } from "@/services/deps";
 import { listApprovedExports, readApprovedExport } from "@/services/approvedExports";
-import { addStaff, changeRole, changeStaff, createRole, savePermissions, setApprovers } from "@/services/staffAdmin";
+import { addStaff, changeRole, changeStaff, createRole, resetStaffPassword, savePermissions, setApprovers } from "@/services/staffAdmin";
 import { withApplicationSettings } from "@/services/applicationSettings";
 import { runDueJobs } from "@/services/jobs";
 import { confirmPaid, draftPaymentReminder, editProofFields, getPaymentDetail, getPaymentSummary, linkProofToOrder, listVendorPayments, vendorPaymentReminderSweep } from "@/services/payments";
@@ -66,7 +66,7 @@ describe(mysql ? "MySQL fulfilment" : "SQLite fulfilment", () => {
     const actor = { id: "alex", name: "Alex", role: "admin" } as const;
     const role = await createRole(deps, actor, { name: "Regional purchasing", workflow: "purchase" });
     const profile = { name: "Regional buyer", email: "region@example.org", role: role.id };
-    const provider = { ...auth, enroll: vi.fn(async (username: string) => ({ issuer: auth.config.issuer, subject: "region", username })) };
+    const provider = { ...auth, resetPassword: vi.fn(async () => "reset" as const), enroll: vi.fn(async (username: string) => ({ issuer: auth.config.issuer, subject: "region", username })) };
     const secured = { ...deps, auth: provider };
     const admin = { issuer: auth.config.issuer, subject: "admin", username: "alex", staffId: "alex",
       name: "Alex", email: "alex@example.org", role: "admin", validFrom: new Date(0) };
@@ -84,10 +84,14 @@ describe(mysql ? "MySQL fulfilment" : "SQLite fulfilment", () => {
     await changeStaff(secured, actor, { id, revision: 1 }, { ...profile, name: "Updated buyer" });
     const shipment = await deps.db.shipment.delete({ where: { shipmentNo: "TEST-ASSIGNED" } });
     expect(shipment.assigneeName).toBe("Updated buyer");
-    await changeStaff(secured, actor, { id, revision: 2 }, "disable");
+    const attempt = () => resetStaffPassword(secured, actor, { id, revision: 2 });
+    const results = await Promise.allSettled([attempt(), attempt()]);
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(provider.resetPassword).toHaveBeenCalledTimes(1);
+    await changeStaff(secured, actor, { id, revision: 3 }, "disable");
     expect(await member()).toBeUndefined();
     await expect(changeRole(secured, actor, role, "delete")).rejects.toThrow(/Reassign/);
-    await changeStaff(secured, actor, { id, revision: 3 }, "remove");
+    await changeStaff(secured, actor, { id, revision: 4 }, "remove");
     await changeRole(secured, actor, role, "delete");
     // Availability belongs to a person, even when the primary and alternate swap.
     const before = await deps.navision.getStaffDirectory();

@@ -47,6 +47,31 @@ export const scannedTaxInvoice: LayoutTemplate = {
   },
 };
 
+// Sparse OCR separates table cells into distinct lines. Require a single
+// matching value on the same row to the right of each printed label.
+function beside(text: PdfText, label: RegExp, pattern: RegExp) {
+  const labels = coverLines(text).filter(line => label.test(line.items.map(item => item.text).join(" ")));
+  if (labels.length !== 1) return null;
+  const last = labels[0].items.at(-1)!;
+  const values = text.items.filter(item => item.page === 1 && item.box.x > last.box.x &&
+    Math.abs(item.box.y - last.box.y) < 0.007 && pattern.test(item.text));
+  return values.length === 1 ? found(values[0]) : null;
+}
+
+export const purchasePacket: LayoutTemplate = {
+  name: "scanned purchase order with a vendor number",
+  type: "vendor_po",
+  scannedCover: true,
+  markers: [/\bPurchase Order No\./i, /\bVendor No\./i, /\bShip To\b/i, /\bOrder Total\b/i],
+  read(text) {
+    return { header: {
+      poNumber: beside(text, /^Purchase Order No\.$/i, /^PO-\d{5,16}$/),
+      currency: beside(text, /^Order Total$/i, currency),
+      totalAmount: beside(text, /^Order Total$/i, amount),
+    }, rows: [] };
+  },
+};
+
 export const scannedPurchaseOrder: LayoutTemplate = {
   name: "scanned purchase order for delivery to Spectra",
   type: "vendor_po",

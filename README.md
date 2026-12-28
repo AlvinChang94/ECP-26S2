@@ -4,7 +4,7 @@ A web app for SCCCI x NYP AI Innovation Challenge 26S2, problem statement PS11 (
 
 **People approve every export and payment.** OpenAI, Anthropic or Amazon Bedrock can help classify uploads, extract fields, check proof-of-payment values and reword reminder drafts. Matching, validation, routing, statuses and reminder schedules use TypeScript rules. The [Navision handoff](docs/NAVISION_ADAPTER.md) uses a synthetic reference snapshot. Sales approves and downloads JSON files from OrderFlow. There is no live ERP connection.
 
-[Scanned PDFs](docs/ASSESSMENT_CHECKS.md#mixed-pdf-and-manual-entry) use local English OCR on up to five pages without positioned text, even if the cover has searchable text. The web app and [mobile API](docs/MOBILE_API.md#reviewing-a-scanned-pdf) support manual entry when the reader cannot extract values.
+Eligible uploads use one full-PDF request for classification and extraction. The selected provider receives all pages, including handwriting and attachments. Staff can select **Read locally without AI**. [Local OCR](docs/ASSESSMENT_CHECKS.md#mixed-pdf-and-manual-entry) is a fallback for up to five scanned pages. Both the web app and the [mobile API](docs/MOBILE_API.md#reviewing-a-scanned-pdf) require a person to check the draft before routing it.
 
 ## Run the AWS app
 
@@ -60,7 +60,7 @@ The dashboard reports key presence, the active model and usage. Administrators c
 
 - **Automatic** selects OpenAI when its key is present, then Anthropic if only that key is present, then Bedrock if enabled. An explicit selection overrides automatic routing. An unavailable provider leaves the local result in place. The app never retries another provider automatically.
 - Direct defaults are [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna) and [Claude Haiku 5.5](https://platform.claude.com/docs/en/about-claude/models/overview). Each direct provider starts at 10 attempts per UTC day across all features. Classification and extraction can use two requests for one upload. Failed attempts count. Set the limit to zero or choose **Off** to pause calls. Direct API calls use the selected provider's account and can incur charges.
-- Only use synthetic documents in this workspace. General uploads can send extracted document text. Finance proofs send selected evidence tokens. Rewriting sends the draft text when Finance requests it. Private data packs and imported mail skip assisted extraction. Every proposed change still needs human review.
+- Only use approved documents in the synthetic workspace. Document reading controls Sales and Purchase. Payment checks control Finance and can transmit full bank documents. Incoming email requires its own switch and the relevant feature. Private data packs stay offline. Each queued file stays with its original provider or falls back to local reading. No AI result automatically confirms an order or payment.
 
 ## Email settings
 

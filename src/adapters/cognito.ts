@@ -1,4 +1,5 @@
-import { AdminAddUserToGroupCommand, AdminCreateUserCommand, AdminGetUserCommand, AdminListGroupsForUserCommand, CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
+import { AdminAddUserToGroupCommand, AdminCreateUserCommand, AdminGetUserCommand, AdminListGroupsForUserCommand,
+  AdminSetUserPasswordCommand, AdminUserGlobalSignOutCommand, CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 
 export type IdentityConfig = {
@@ -32,6 +33,8 @@ export type VerifiedIdentity = {
   expires: number;
 };
 
+type StaffIdentity = { issuer: string; username: string; subject: string; role: string };
+
 export function createCognito(config: IdentityConfig) {
   const { poolId: userPoolId, clientId, mobileClientId, region } = config;
   const idVerifier = CognitoJwtVerifier.create({ userPoolId, clientId, tokenUse: "id" });
@@ -43,7 +46,8 @@ export function createCognito(config: IdentityConfig) {
   async function verifyAccess(token: string, webOnly = false): Promise<VerifiedIdentity> {
     const claims = await accessVerifier.verify(token);
     if (webOnly && claims.client_id !== clientId) throw new Error("Unexpected app client");
-    return { issuer: claims.iss, subject: claims.sub, groups: claims["cognito:groups"] ?? [], issued: claims.iat, expires: claims.exp };
+    // A refreshed token can have a new iat but still belong to a pre-reset login.
+    return { issuer: claims.iss, subject: claims.sub, groups: claims["cognito:groups"] ?? [], issued: claims.auth_time, expires: claims.exp };
   }
 
   async function exchange(code: string, nonce: string, verifier: string): Promise<VerifiedIdentity> {
@@ -81,24 +85,45 @@ export function createCognito(config: IdentityConfig) {
     return { issuer: config.issuer, subject, username: user.Username };
   }
 
-  async function lookup(username: string) {
+  async function lookup(username: string, abortSignal?: AbortSignal) {
     const input = { UserPoolId: userPoolId, Username: username };
     const [user, groups] = await Promise.all([
-      client.send(new AdminGetUserCommand(input)),
-      client.send(new AdminListGroupsForUserCommand(input)),
+      client.send(new AdminGetUserCommand(input), { abortSignal }),
+      client.send(new AdminListGroupsForUserCommand(input), { abortSignal }),
     ]);
     return { user, groups, subject: user.UserAttributes?.find(a => a.Name === "sub")?.Value };
   }
 
-  // Cognito tokens alone can be valid for a while after revocation or a group change.
-  async function stillAssigned(staff: { issuer: string; username: string; subject: string; role: string }): Promise<boolean> {
-    if (staff.issuer !== config.issuer) return false;
-    const { user, groups, subject } = await lookup(staff.username);
-    return user.Enabled === true && user.UserStatus === "CONFIRMED" && subject === staff.subject &&
-      !groups.NextToken && groups.Groups?.length === 1 && groups.Groups[0].GroupName === staff.role;
+  async function assignedStatus(staff: StaffIdentity, signal?: AbortSignal) {
+    if (staff.issuer !== config.issuer) return;
+    const { user, groups, subject } = await lookup(staff.username, signal);
+    if (user.Enabled && user.Username === staff.username && subject === staff.subject &&
+        !groups.NextToken && groups.Groups?.length === 1 && groups.Groups[0].GroupName === staff.role) {
+      return user.UserStatus;
+    }
   }
-  return { config, verifyAccess, exchange, stillAssigned, enroll };
+
+  // Cognito tokens alone can be valid for a while after revocation or a group change.
+  async function stillAssigned(staff: StaffIdentity): Promise<boolean> {
+    return await assignedStatus(staff) === "CONFIRMED";
+  }
+
+  async function resetPassword(staff: StaffIdentity, password: string): Promise<"reissued" | "reset" | null> {
+    // Bound the calls made while the directory is locked. Only use the linked username.
+    const abortSignal = AbortSignal.timeout(3500);
+    const status = await assignedStatus(staff, abortSignal);
+    if (status !== "CONFIRMED" && status !== "FORCE_CHANGE_PASSWORD" && status !== "RESET_REQUIRED") return null;
+    const input = { UserPoolId: userPoolId, Username: staff.username };
+    if (status !== "FORCE_CHANGE_PASSWORD") {
+      await client.send(new AdminUserGlobalSignOutCommand(input), { abortSignal });
+    }
+    await client.send(new AdminSetUserPasswordCommand({ ...input, Password: password, Permanent: false }), { abortSignal });
+    return status === "FORCE_CHANGE_PASSWORD" ? "reissued" : "reset";
+  }
+
+  return { config, verifyAccess, exchange, stillAssigned, enroll, resetPassword };
 }
 
 type Provider = ReturnType<typeof createCognito>;
-export type Cognito = Omit<Provider, "enroll"> & Partial<Pick<Provider, "enroll">>;
+type Administration = "enroll" | "resetPassword";
+export type Cognito = Omit<Provider, Administration> & Partial<Pick<Provider, Administration>>;

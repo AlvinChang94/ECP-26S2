@@ -11,7 +11,8 @@ class Controls(TestCase):
         cognito = Mock()
         identity = dict(PoolId="id", PoolArn="staff", ClientId="web", Origin="http://localhost:3230")
         auth = dict(WebOrigin=identity["Origin"], MobileCallback="")
-        pool = dict(Arn="staff", AdminCreateUserConfig={"AllowAdminCreateUserOnly": True},
+        pool = dict(Arn="staff", Policies={"PasswordPolicy": {"TemporaryPasswordValidityDays": 2}},
+                    AdminCreateUserConfig={"AllowAdminCreateUserOnly": True},
                     AccountRecoverySetting={"RecoveryMechanisms": [{"Name": "admin_only", "Priority": 1}]})
         cognito.describe_user_pool.return_value = {"UserPool": pool}
         mfa = dict(MfaConfiguration="ON", SoftwareTokenMfaConfiguration={"Enabled": True})
@@ -31,6 +32,7 @@ class Controls(TestCase):
         verify = lambda: check_identity(cognito, identity, auth)
         verify()
         for target, change in [(pool, dict(AdminCreateUserConfig={"AllowAdminCreateUserOnly": False})),
+                               (pool, dict(Policies={"PasswordPolicy": {"TemporaryPasswordValidityDays": 7}})),
                                (mfa, dict(MfaConfiguration="OPTIONAL")), (mfa, dict(SoftwareTokenMfaConfiguration={})),
                                (groups, dict(NextToken="next")), (groups, dict(Groups=groups["Groups"][:-1])),
                                (web, dict(CallbackURLs=web["CallbackURLs"] + ["https://extra.example.org"])),

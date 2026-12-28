@@ -373,6 +373,10 @@ Resources:
                 Effect: Allow
                 Action: [cognito-idp:AdminCreateUser, cognito-idp:AdminAddUserToGroup]
                 Resource: !Ref StaffPoolArn
+              - Sid: RecoverStaffAccess
+                Effect: Allow
+                Action: [cognito-idp:AdminSetUserPassword, cognito-idp:AdminUserGlobalSignOut]
+                Resource: !Ref StaffPoolArn
               - Sid: QueueReceipts
                 Effect: Allow
                 Action: sqs:SendMessage

@@ -15,9 +15,9 @@ The [assessment walkthrough](WEEK16.md) shows the deployed architecture. Use the
 
 ## Reading a PDF
 
-Both workspaces use the [same reader](../src/services/processing.ts). It keeps PDF text and runs [local English OCR](../src/adapters/extractor/ocr.ts) on pages without positioned text. A cover sheet can precede a scan. Pages that contain both text and images use the text layer only. The reader preserves original page numbers and highlights.
+Web and mobile receipts use the [same worker](../src/services/processing.ts). In the authenticated synthetic workspace, the selected provider reads the full upload once when the relevant feature is enabled. Finance has a separate payment prompt. Administrators can also enable this for inbound email. Each upload records its provider. The worker checks current settings before spending any budget and never switches providers for an existing job.
 
-Each PDF can have up to five pages that need OCR, within the upload limits in Business settings. More than five sends the whole receipt to manual review. Staff can enter the values from the original on the web or through the [mobile API](MOBILE_API.md#reviewing-a-scanned-pdf). Choosing S3 storage does not initiate a paid OCR job.
+A [draft](../src/adapters/extractor/llm/wholePdf.ts) holds page references and editable suggestions separately from evidence. Staff review entries against the original PDF before routing. Unrecognised or supporting material can stay unconfirmed. Local-only uploads and provider failures use embedded text and [local OCR](../src/adapters/extractor/ocr.ts) for up to five textless pages. A longer scan can yield a vendor PO cover or require manual entry.
 
 ## Selecting an AI provider
 

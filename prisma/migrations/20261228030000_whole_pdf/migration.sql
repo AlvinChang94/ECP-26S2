@@ -1,0 +1,2 @@
+ALTER TABLE "Document" ADD COLUMN "wholePdf" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Document" ADD COLUMN "pdfDraftJson" TEXT;

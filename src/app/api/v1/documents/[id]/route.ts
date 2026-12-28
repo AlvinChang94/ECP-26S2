@@ -17,7 +17,8 @@ export async function GET(request: Request, context: RouteContext<"/api/v1/docum
     const manualEntryRequired = await needsTyping(deps, row);
     const suggestedType = processing === "ready" && !confirmedType
       ? suggestedDocumentType(staff.role, row, deps.config.confidenceThreshold) : null;
+    const draft = manualEntryRequired && row.wholePdf && row.pdfDraftJson ? JSON.parse(row.pdfDraftJson) : null;
     return json({ id, fileName, receivedAt, processing, detectedType, detectedConfidence: row.detectedConfidence,
-      suggestedType, confirmedType, readerNote, values: reading?.values ?? null, highlights, manualEntryRequired });
+      suggestedType, confirmedType, readerNote, draft, reader: row.extractorName, values: reading?.values ?? null, highlights, manualEntryRequired });
   });
 }

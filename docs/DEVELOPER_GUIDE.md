@@ -18,7 +18,7 @@ Read part 1 and part 2 once (twenty minutes). After that, use part 3 when you ne
 
 ### The idea in one sentence
 
-**AI reads, rules decide, people approve.** The extractor (the only "AI" part) classifies a PDF and reads fields from it. Everything after that, from matching and checking to status, reminders and alerts, is plain TypeScript in `src/domain`, and anything that changes Navision waits for a person to approve a preview. [CLAUDE.md](../CLAUDE.md) lists the rules we never break.
+**AI reads, rules decide, people approve.** The selected provider can read a complete PDF or help phrase a reminder. OrderFlow handles matching, workflow decisions and alerts in code. Staff check drafts against the original and approve exports and payments separately.
 
 ### Repository map
 
@@ -72,15 +72,10 @@ Every service function takes `deps` as its first argument ([src/services/deps.ts
 Follow this once with the files open. Every feature in the app works the same way.
 
 1. **The page.** [src/app/(app)/inbox/page.tsx](../src/app/%28app%29/inbox/page.tsx) renders an ordinary HTML form: `<form action="/api/documents/upload" method="post" encType="multipart/form-data">`. You choose a PDF and click Upload.
-2. **The route handler.** [src/app/api/documents/upload/route.ts](../src/app/api/documents/upload/route.ts) exports `POST(request)`. It reads the file from the form, finds out who is signed in (`getPersona()` in [src/app/_lib/session.ts](../src/app/_lib/session.ts)) and calls one service function.
-3. **The service.** `ingestDocument()` in [src/services/intake.ts](../src/services/intake.ts):
-   - checks it is a PDF of a sensible size,
-   - stores the bytes with `deps.files.put()` (adapter: [src/adapters/fileStore.ts](../src/adapters/fileStore.ts)),
-   - asks `deps.extractor.classify()` and `deps.extractor.extract()` what it is and what it says (adapter: [src/adapters/extractor/default/index.ts](../src/adapters/extractor/default/index.ts), which reads the PDF's text with pdf.js in [pdfText.ts](../src/adapters/extractor/pdfText.ts), scores the title in [classifier.ts](../src/adapters/extractor/default/classifier.ts) and finds labelled values and table rows with [labelParser.ts](../src/adapters/extractor/default/labelParser.ts) and [layouts.ts](../src/adapters/extractor/default/layouts.ts)),
-   - saves a `Document` row with `deps.db.document.create()` (table defined in [prisma/schema.prisma](../prisma/schema.prisma)); the extracted fields are stored once and never changed,
-   - records "received ... detected as Customer PO (97% sure)" with `recordAudit()` ([src/services/audit.ts](../src/services/audit.ts)).
-4. **Back to the browser.** The route handler answers with a redirect (status 303) to `/documents/<id>`, the page [src/app/(app)/documents/[id]/page.tsx](../src/app/%28app%29/documents/[id]/page.tsx). It shows the PDF with highlights next to the fields and the detected type. **Nothing else has happened yet**: the type is only a proposal.
-5. **A person confirms the type.** The "Confirm type" form calls the server action `confirmTypeAction` in [src/app/(app)/inbox/actions.ts](../src/app/%28app%29/inbox/actions.ts). It reads the form and calls `confirmDocumentType()` (intake.ts) inside `runAction()` ([src/app/_lib/forms.ts](../src/app/_lib/forms.ts)), which turns a `UserError` into a red message and success into a redirect.
+2. [The web handler](../src/app/api/documents/upload/route.ts) checks the signed-in Cognito user, Inbox permission, origin and file size. [Mobile uploads](../src/app/api/v1/documents/route.ts) use a staff access token. Both call [ingestDocument](../src/services/intake.ts).
+3. OrderFlow validates the file and page count, stores the PDF and records its digest, version, team and selected provider. AWS queues a receipt for [the worker](../src/services/worker.ts). Local Cognito development runs the same reader inline.
+4. [Processing](../src/services/processing.ts) verifies the source bytes and checks the settings again. [Whole-PDF reading](../src/adapters/extractor/llm/wholePdf.ts) sends one request with a neutral file name. Suggestions go into `pdfDraftJson`. Local reading uses embedded text and, when necessary, limited OCR. A failed attempt never switches providers.
+5. [Document review](../src/app/%28app%29/documents/%5Bid%5D/page.tsx) opens the original and editable draft. Staff can change the type or values. [Confirmation](../src/app/%28app%29/inbox/actions.ts) records reviewed values as attributed edits before routing. A model page number is a suggestion. Only local evidence with measured coordinates gets a highlight.
 6. **Routing.** `confirmDocumentType()` looks up `DOCUMENT_SPECS.customer_po.routesTo` (`"order"`, in [src/domain/documents.ts](../src/domain/documents.ts)) and calls the order router, `attachPoDocument()` in [src/services/orders.ts](../src/services/orders.ts). That creates the `Order` (ORD-1043) and its first `PoVersion`, and records `order_created`.
 7. **The review page.** The browser goes to `/orders/ORD-1043/review` ([src/app/(app)/orders/[orderNo]/review/page.tsx](../src/app/%28app%29/orders/[orderNo]/review/page.tsx)). The page calls `loadPoReview()` ([src/services/poReview.ts](../src/services/poReview.ts)), which:
    - turns the stored fields plus any edits into current values (`currentValues()` in [src/domain/fields.ts](../src/domain/fields.ts)),

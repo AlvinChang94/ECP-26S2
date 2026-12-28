@@ -30,7 +30,7 @@ export default defineConfig({
   projects: [profile === "chromium"
     ? { name: profile, use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }
     : { name: profile, use: devices[profile === "safari" ? "Desktop Safari" : "iPhone 15"],
-        testMatch: ["**/dropdowns.spec.ts", "**/staff-admin.spec.ts", "**/story-4-payments.spec.ts", "**/story-5-shipments.spec.ts"] }],
+        testMatch: ["**/dropdowns.spec.ts", "**/pdf-review.spec.ts", "**/staff-admin.spec.ts", "**/story-4-payments.spec.ts", "**/story-5-shipments.spec.ts"] }],
   webServer: {
     // Copies the sample data to .e2e, seeds a database there, builds the app and starts it. Takes about a minute.
     command: "npm run e2e:server",

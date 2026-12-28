@@ -91,3 +91,23 @@ describe("bank advice evidence", () => {
     expect(paymentSpans(text)).toEqual([]);
   });
 });
+
+it("accepts only unambiguous values beside the vendor order labels on a long scanned cover", async () => {
+  const text = page(["Purchase", "Order", "No."], ["Vendor", "No."], ["Ship", "To"], ["Order", "Total"]);
+  text.coverOnly = true;
+  text.pageCount = 10;
+  function add(textValue: string, row: number, pageNo = 1) {
+    text.items.push({ id: text.items.length, text: textValue, page: pageNo, box: { x: 0.6, y: text.lines[row].y, width: 0.1, height: 0.02 } });
+  }
+  text.items.unshift({ id: 100, page: 1, text: "Spectra", box: { x: 0.1, y: 0.05, width: 0.1, height: 0.03 } });
+  add("PO-123456", 0);
+  add("USD", 3);
+  add("12.20", 3);
+  add("33.30", 3, 2);
+  const reader = new DefaultExtractor(async () => text);
+  expect(await reader.classify(pdf)).toMatchObject({ type: "vendor_po", confidence: 0.7 });
+  const read = async () => Object.fromEntries((await reader.extract(pdf, "vendor_po")).fields.map(f => [f.key, f.value]));
+  expect(await read()).toMatchObject({ poNumber: "PO-123456", currency: "USD", totalAmount: "12.20" });
+  add("22.20", 3);
+  expect((await read()).totalAmount).toBeNull();
+});

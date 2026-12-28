@@ -2,7 +2,7 @@
 // Who calls it: links from the Inbox; the upload route sends people here after an upload.
 // To extend: once the type is confirmed the work continues on the routed page (order review, payments or shipment).
 import { ReadingStatus } from "@/components/ReadingStatus";
-import { mayReadDocument, mayUpload, suggestedDocumentType } from "@/domain/access";
+import { canOpenPath, mayReadDocument, mayUpload, suggestedDocumentType } from "@/domain/access";
 import { areaPage } from "@/app/_lib/session";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -15,12 +15,14 @@ import { PdfViewer } from "@/components/PdfViewer";
 import { Timeline } from "@/components/Timeline";
 import { TypeBadge } from "@/components/TypeBadge";
 import { DOCUMENT_SPECS, DOCUMENT_TYPES, isDocumentType } from "@/domain/documents";
-import { fieldLabel, findFieldSpec, lineKey } from "@/domain/fields";
+import { fieldLabel, findFieldSpec } from "@/domain/fields";
 import { displayMoney, formatMoney, parseMoney } from "@/domain/money";
 import { formatDateTime } from "@/domain/time";
 import { listEntityTimeline } from "@/services/audit";
 import { loadDocument, type LoadedDocument } from "@/services/documents";
 import { UserError } from "@/services/errors";
+import { reviewValueLimit, type PdfDraft } from "@/domain/pdfReview";
+import { PdfReviewLines } from "@/components/PdfReviewLines";
 import { needsTyping } from "@/services/intake";
 
 export default async function DocumentPage(props: PageProps<"/documents/[id]">) {
@@ -42,10 +44,13 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
     return <><PageHeader title={document.fileName} /><ReadingStatus processing={document.processing} /></>;
   }
   const confirmed = document.typeStatus === "confirmed";
-  // Nothing could be read (a scan): instead of confirming an empty reading, the person types the values from the PDF.
+  // A full PDF draft always requires an explicit review, even if the provider returned every field.
   const typing = await needsTyping(deps, document);
   const typeAsParam = oneParam(searchParams.typeAs);
-  const typeAs = typing && typeAsParam && isDocumentType(typeAsParam) && mayUpload(member.role, typeAsParam) ? typeAsParam : null;
+  const showPicker = typing || (document.wholePdf && confirmed);
+  const selectedType = typeAsParam ?? (typing && document.wholePdf ? document.detectedType : null);
+  const typeAs = showPicker && selectedType !== document.confirmedType && selectedType && isDocumentType(selectedType) && mayUpload(member.role, selectedType) ? selectedType : null;
+  const draft: PdfDraft = typing && typeAs && typeAs === document.detectedType && document.pdfDraftJson ? JSON.parse(document.pdfDraftJson) : {};
   const typeAsSpec = typeAs ? DOCUMENT_SPECS[typeAs] : null;
   /** Money is shown as an amount ("17.2000" as printed shows 17.20); the value as read stays stored unchanged. */
   const shown = (key: string, value: string | null | undefined): string | null => {
@@ -53,13 +58,14 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
     const money = spec && findFieldSpec(spec, key)?.kind === "money" ? parseMoney(value) : null;
     return money ? displayMoney(formatMoney(money)) : value;
   };
-  /** Rows offered for line items; more can be added afterwards on the PO review or shipment page. */
-  const lineRows = [0, 1, 2, 3, 4];
   const suggested = suggestedDocumentType(member.role, document, deps.config.confidenceThreshold);
   const timeline = await listEntityTimeline(deps, "document", document.id);
   const routedHref =
     document.routedKind === "order" && document.routedId
-      ? `/orders/${document.routedId}/review`
+      ? canOpenPath(member, `/orders/${document.routedId}/review`, deps.config.roleAccess)
+        ? `/orders/${document.routedId}/review` : `/orders/${document.routedId}`
+      : document.routedKind === "proforma" && document.routedId
+        ? `/orders/${encodeURIComponent(document.routedId)}`
       : document.routedKind === "shipment" && document.routedId
         ? `/shipments/${document.routedId}`
         : document.routedKind === "payment"
@@ -96,7 +102,7 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
               </ul>
             ) : null}
 
-            {!confirmed && !suggested ? (
+            {!confirmed && !suggested && !document.wholePdf ? (
               <div className="notice notice-warning" style={{ marginTop: 10 }}>
                 The reader is not sure what this document is. Choose the type; nothing happens with the document until you do.
               </div>
@@ -104,28 +110,28 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
             {!confirmed ? null : (
               <p style={{ marginTop: 10 }}>
                 Confirmed by {document.confirmedBy} on {formatDateTime(document.confirmedAt, deps.config.timeZone)}.{" "}
-                {routedHref ? (
+                {routedHref && canOpenPath(member, routedHref, deps.config.roleAccess) ? (
                   <Link href={routedHref}>Continue: {document.routedId ?? "open"}</Link>
                 ) : (
-                  <span className="muted">Filed: no workflow uses this document type yet.</span>
+                  <span className="muted">{document.routedKind === "filed" ? "Filed" : "Review complete"}</span>
                 )}
               </p>
             )}
 
-            {!mayUpload(member.role, document.confirmedType) ? <p className="muted">Read only. Sales maintains this document.</p> : typing ? (
+            {!mayUpload(member.role, document.confirmedType) ? <p className="muted">Read only. Sales maintains this document.</p> : showPicker ? (
               <form method="get" className="inline-form" style={{ marginTop: 6 }} data-testid="scan-type">
                 <select name="typeAs" defaultValue={typeAs ?? ""} aria-label="Document type" required>
                   <option value="" disabled>
                     Choose the type...
                   </option>
-                  {DOCUMENT_TYPES.filter((t) => mayUpload(member.role, t)).map((type) => (
+                  {DOCUMENT_TYPES.filter((t) => t !== document.confirmedType && mayUpload(member.role, t)).map((type) => (
                     <option key={type} value={type}>
                       {DOCUMENT_SPECS[type].label}
                     </option>
                   ))}
                 </select>
                 <button className="btn" type="submit">
-                  Type its values
+                  {confirmed ? "Change type" : document.wholePdf ? "Review values" : "Type its values"}
                 </button>
               </form>
             ) : (
@@ -150,8 +156,8 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
 
           {typeAs && typeAsSpec ? (
             <div className="card" data-testid="scan-typing">
-              <h2>Type what the PDF says ({typeAsSpec.label})</h2>
-              <form action={typeValuesAction} className="stack">
+              <h2>{document.wholePdf ? "Review against the PDF" : "Type what the PDF says"} ({typeAsSpec.label})</h2>
+              <form key={typeAs} action={typeValuesAction} className="stack">
                 <input type="hidden" name="documentId" value={document.id} />
                 <input type="hidden" name="type" value={typeAs} />
                 {typeAsSpec.fields.map((field) => (
@@ -159,40 +165,12 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
                     <label htmlFor={`typed-${field.key}`}>
                       {field.label}
                       {field.required ? " *" : ""}
+                      {draft[field.key]?.page && <span className="muted small"> · p. {draft[field.key].page}</span>}
                     </label>
-                    <input id={`typed-${field.key}`} name={`field:${field.key}`} type="text" autoComplete="off" />
+                    <input id={`typed-${field.key}`} name={`field:${field.key}`} defaultValue={draft[field.key]?.value} maxLength={reviewValueLimit(field.key)} type="text" autoComplete="off" />
                   </div>
                 ))}
-                {typeAsSpec.lineFields.length > 0 ? (
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        {typeAsSpec.lineFields.map((field) => (
-                          <th key={field.key}>{field.label}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {lineRows.map((index) => (
-                        <tr key={index}>
-                          <td className="muted">{index + 1}</td>
-                          {typeAsSpec.lineFields.map((field) => (
-                            <td key={field.key}>
-                              <input
-                                name={`field:${lineKey(index, field.key)}`}
-                                type="text"
-                                autoComplete="off"
-                                aria-label={`Line ${index + 1}: ${field.label}`}
-                                style={{ width: "100%" }}
-                              />
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                ) : null}
+                {typeAsSpec.lineFields.length > 0 && <PdfReviewLines columns={typeAsSpec.lineFields} draft={draft} />}
                 <div>
                   <button className="btn" type="submit">
                     Confirm as {typeAsSpec.label}
@@ -202,7 +180,14 @@ export default async function DocumentPage(props: PageProps<"/documents/[id]">) 
             </div>
           ) : null}
 
-          {typing ? null : (
+          {typing || typeAs ? null : confirmed && document.wholePdf ? (
+            <div className="card">
+              <h2>Reviewed values</h2>
+              <dl>{Object.entries(values).map(([key, value]) => (
+                <div key={key}><dt>{spec ? fieldLabel(spec, key) : key}</dt><dd>{shown(key, value)}</dd></div>
+              ))}</dl>
+            </div>
+          ) : (
             <div className="card card-tight">
               <div className="card-title">What was read {spec ? `(as ${spec.label})` : ""}</div>
               {fields.length === 0 ? (

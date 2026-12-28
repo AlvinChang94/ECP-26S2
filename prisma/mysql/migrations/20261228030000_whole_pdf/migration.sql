@@ -1,0 +1,3 @@
+ALTER TABLE `Document`
+  ADD COLUMN `wholePdf` BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN `pdfDraftJson` LONGTEXT;

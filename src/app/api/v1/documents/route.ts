@@ -26,13 +26,15 @@ export async function POST(request: Request) {
     const form = await request.formData().catch(() => null);
     const file = form?.get("file");
     const type = form?.get("type") ?? null;
+    const localOnly = form?.get("localOnly");
+    if (localOnly != null && localOnly !== "true" && localOnly !== "false") return json({ error: "invalid_upload" }, 400);
     if (!(file instanceof File) || (type !== null && (typeof type !== "string" || !isDocumentType(type)))) {
       return json({ error: "invalid_upload" }, 400);
     }
     if (file.size > maxPdfBytes(deps.config)) return json({ error: "upload_too_large" }, 413);
     if (!mayUpload(staff.role, type)) return json({ error: "forbidden" }, 403);
     const receipt = await ingestDocument(deps, staff, { bytes: new Uint8Array(await file.arrayBuffer()), requestId,
-      channel: "upload", sender: staff.name, fileName: file.name, chosenType: type });
+      channel: "upload", sender: staff.name, fileName: file.name, chosenType: type, wholePdf: localOnly === "true" ? false : undefined });
     const response = json({ id: receipt.documentId }, 202);
     response.headers.set("Location", "/api/v1/documents/" + receipt.documentId);
     return response;

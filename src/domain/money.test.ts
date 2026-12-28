@@ -20,6 +20,7 @@ describe("parseMoney", () => {
   it.each([
     ["12.40", "12.4"],
     ["2,480.00", "2480"],
+    ["-1,234,567.80", "-1234567.8"],
     ["USD 12.40", "12.4"],
     ["$1,000", "1000"],
     ["  33.50 ", "33.5"],
@@ -28,7 +29,7 @@ describe("parseMoney", () => {
     expect(parseMoney(text)?.toString()).toBe(expected);
   });
 
-  it.each([[""], ["abc"], ["12.4.0"], ["twelve"], ["1 2"], [null], [undefined]])("returns null for %s", (text) => {
+  it.each([["12,34"], ["2,,000"], ["1.00,0"], ["3.456,78"], [""], ["abc"], ["12.4.0"], ["twelve"], ["1 2"], [null], [undefined]])("returns null for %s", (text) => {
     expect(parseMoney(text)).toBeNull();
   });
 
@@ -93,11 +94,12 @@ describe("parseQuantity", () => {
     // As Spectra's Navision printouts write whole quantities.
     ["308.00", 308],
     ["308.", 308],
+    ["12,500.00", 12500],
   ])("reads %s", (text, expected) => {
     expect(parseQuantity(text)).toBe(expected);
   });
 
-  it.each([["2.5"], ["17.2000"], ["-3"], ["ten"], [""], [null], ["."]])("returns null for %s", (text) => {
+  it.each([["1,2"], ["20,,000"], ["100,00."], ["2.5"], ["17.2000"], ["-3"], ["ten"], [""], [null], ["."]])("returns null for %s", (text) => {
     expect(parseQuantity(text)).toBeNull();
   });
 });

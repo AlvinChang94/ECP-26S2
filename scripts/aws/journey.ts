@@ -87,6 +87,7 @@ export async function salesOrder(page: Page, origin: string, api: Api) {
     currency: "USD", paymentTerms: "Advance",
     lines: [{ partNo: "AB1234X", description: "USB-C docking station 11-in-1", quantity: "5", unitPrice: "12.40" }] });
   const form = new FormData();
+  form.set("localOnly", "true"); // The walkthrough checks local evidence and must not use provider credits.
   form.set("type", "customer_po");
   form.set("file", new Blob([new Uint8Array(pdf.bytes)], { type: "application/pdf" }), poNumber + ".pdf");
   const key = randomUUID();
@@ -156,6 +157,7 @@ export async function salesOrder(page: Page, origin: string, api: Api) {
 export async function reviewScans(api: Api) {
   async function upload(bytes: Uint8Array) {
     const form = new FormData();
+    form.set("localOnly", "true");
     form.set("file", new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), "scan.pdf");
     const result = await api("documents", { method: "POST", body: form, headers: { "Idempotency-Key": randomUUID() } });
     assert.equal(result.status, 202);

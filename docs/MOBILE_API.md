@@ -22,7 +22,7 @@ Paths below are relative to `/api/v1`. GET requests return JSON unless listed as
 | GET /orders/{orderNo}/deliveries | Sales, Finance, Product, Purchase | Fulfilment totals, per-part ordered, delivered and remaining quantities, plus `canRecord`. `fulfilment` may be null before export. |
 | POST /orders/{orderNo}/deliveries | Sales, Purchase | Send a UUID Idempotency-Key and JSON with `partNo`, a positive whole `quantity` and optional `note` up to 191 characters. Success returns the request ID. Retry with the same actor, key and payload. A changed payload, cancellation or excess quantity returns 422. |
 | GET /documents | Sales, Finance, Purchase | Up to 50 role-visible receipts. Pass `nextCursor` as `before` for another page. |
-| POST /documents | Sales, Finance, Purchase | Multipart `file` and optional `type`. Include Content-Length and a fresh Idempotency-Key. One readable PDF within the administrator’s limits (15 MiB and 24 pages by default). Returns 202, an ID and Location. Retry with the same key, bytes and type. |
+| POST /documents | Sales, Finance, Purchase | Multipart `file` and optional `type`. Use `localOnly=true` to keep a file out of AI. `GET /me` reports `uploads.pdfProvider` and `uploads.maxDraftLines`. Show the chosen provider before sending the complete PDF. Include Content-Length and a fresh Idempotency-Key. One readable PDF within the administrator’s limits (15 MiB and 24 pages by default). Returns 202, an ID and Location. Retry with the same key, bytes and type. |
 | GET /documents/{id} | Same document access as the web app | Poll until `processing` is `ready`. Show the PDF and provisional values. `highlights` locates unedited values on the original. Check `manualEntryRequired` before confirmation. `suggestedType` is populated only for an allowed, unconfirmed type at or above the current confidence threshold. `detectedConfidence` is a percentage. |
 | PUT /documents/{id}/confirmation | Intake staff with permission for the selected type | After staff review, submit `{"type":"customer_po"}` or another permitted type. Returns the document ID, confirmed type, workflow kind and any visible order or shipment number. Repeat the same choice after a timeout. A second, different choice or an unfinished upload returns 409. Supply `typedValues` only when manual entry is required. Use the web review for subsequent corrections. |
 | GET /documents/{id}/file | Same document access as the web app | Private inline PDF from the recorded object version |
@@ -58,6 +58,8 @@ A revised invoice can return `paymentStatus: "review_required"` on an order and 
 
 ### Reviewing a scanned PDF
 
+When full-PDF reading is enabled, the same flow covers searchable, scanned and handwritten PDFs. Show `reader` and `readerNote`. A `draft` is a map of field keys to suggested `value` and one-based `page` (nullable). Review against the actual document. Keep the draft separate from `values` and `highlights`. When `manualEntryRequired` is true, submit the reviewed fields in `typedValues` even if no corrections were needed. Discard the suggested fields if staff select another type.
+
 Each highlight has a field `key`, a one-based `page` and `x`, `y`, `width` and `height` as fractions of the displayed page, measured from the top left. A typed or corrected value has no highlight. A searchable cover can precede a scanned proof. Keep the original page numbers when displaying the PDF.
 
 When `manualEntryRequired` is true, ask staff to read the original and include at least one nonblank value in the confirmation. For example, Finance can submit the following after checking a receipt.
@@ -69,7 +71,7 @@ When `manualEntryRequired` is true, ask staff to read the original and include a
 }
 ```
 
-Use keys from the [selected document type](../src/domain/documents.ts). The first five line rows use `lines[0].partNo` through `lines[4].partNo` and the corresponding column keys. Omit empty fields. Allow at most 64 values of 191 characters each. Retry with the same type and entries. Missing required entries return 422 with `manual_entry_required`. Changed entries, an unrelated field or typing over a readable document also return 422. Malformed payloads return 400.
+Use keys from the [selected document type](../src/domain/documents.ts). Use `lines[0].partNo` through `lines[19].partNo` and the corresponding column keys. Omit empty fields. Allow at most 128 values, each up to 191 characters or 500 for customer addresses and line descriptions. Retry with the same type and entries. Missing required entries return 422 with `manual_entry_required`. Changed entries, an unrelated field or typing over a readable document also return 422. Malformed payloads return 400.
 
 A document suggestion never authorizes confirmation. Require an explicit choice before sending the PUT. Confirmation, workflow routing and audit commit together. If two users confirm concurrently, re-read the document after any conflict or validation error. No order export or payment is approved by confirming a document.
 

@@ -16,8 +16,9 @@ import { runProviderCheck, saveSettings, updateKey } from "./actions";
 import styles from "./settings.module.css";
 
 const tasks = [
-  ["documents", "Document reading", "Classify uploaded documents and extract fields from their text. Finance proofs use separate checks."],
-  ["payments", "Payment checks", "Check amount, currency and invoice reference against selected PDF values. Finance confirms payment."],
+  ["documents", "Document reading", "Send complete sales and purchase PDFs to the selected provider. Staff review the proposed type, fields and line items."],
+  ["payments", "Payment checks", "Send complete payment proofs, including bank details, for Finance to review. Payment still requires separate confirmation."],
+  ["mailPdfs", "Incoming email PDFs", "Apply the enabled readers to new email attachments. Each PDF can use one request from the daily allowance."],
   ["reminders", "Reminder drafts", "Let Finance request a rewrite of a reminder. A person reviews and sends the draft."],
 ] as const;
 const timing = [
@@ -35,7 +36,7 @@ export default async function AiSettingsPage({ searchParams }: PageProps<"/setti
   const { active, used, blocked, last } = await providerCheckState(deps);
   const openai = !!ai.key("openai"), anthropic = !!ai.key("anthropic");
   const status = !ai.synthetic ? "Private workspace" : active.provider === "off" ? "AI disabled" :
-    !active.ready ? "AI paused" : !tasks.some(([key]) => prefs[key]) ? "All tasks off" : active.label;
+    !active.ready ? "AI paused" : !prefs.documents && !prefs.payments && !prefs.reminders ? "All tasks off" : active.label;
   return (
     <div className={styles.page}>
       <PageHeader title="AI and workflow" subtitle="Settings apply to the whole workspace.">
@@ -131,7 +132,7 @@ export default async function AiSettingsPage({ searchParams }: PageProps<"/setti
                 <span>{label}<small>{note}</small></span>
               </label>
             ))}
-            <p className={styles.privacy}>Only synthetic workspaces use AI. Imported mail and private data packs stay outside these requests. If the provider fails, the app keeps the local result.</p>
+            <p className={styles.privacy}>AI reads every page, including attachments. Private data packs stay local. If AI is unavailable or reaches the daily limit, OrderFlow uses the local reader.</p>
           </section>
         </div>
         <section className="card">

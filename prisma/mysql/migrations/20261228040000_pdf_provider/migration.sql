@@ -1,0 +1,1 @@
+ALTER TABLE `Document` ADD COLUMN `pdfProvider` VARCHAR(191) NULL;

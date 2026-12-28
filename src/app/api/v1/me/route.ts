@@ -1,3 +1,6 @@
+import { resolveAi } from "@/adapters/aiConfig";
+import { canReadWholePdf } from "@/adapters/extractor/llm/wholePdf";
+import { MAX_DRAFT_LINES } from "@/domain/pdfReview";
 import { areasFor, mayUpload } from "@/domain/access";
 import { DOCUMENT_TYPES } from "@/domain/documents";
 import { navisionReference } from "@/services/navisionReference";
@@ -12,6 +15,8 @@ export async function GET(request: Request) {
     const uploads = areas.includes("inbox") && mayUpload(role, null) ? {
       types: DOCUMENT_TYPES.filter(type => mayUpload(role, type)),
       maxBytes: maxPdfBytes(config),
+      pdfProvider: canReadWholePdf(config, role, "upload") ? resolveAi(config.ai).provider : null,
+      maxDraftLines: MAX_DRAFT_LINES,
       maxPages: config.maxPdfPages,
       confidenceThreshold: config.confidenceThreshold,
     } : null;

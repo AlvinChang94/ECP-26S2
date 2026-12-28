@@ -140,8 +140,8 @@ export function mayUpload(role: IntakeRole, type: string | null): boolean {
 }
 
 /** A suggestion can preselect an allowed type, never confirm or route it. */
-export function suggestedDocumentType(role: IntakeRole, doc: { detectedType: string; detectedConfidence: number }, threshold: number) {
-  return mayUpload(role, doc.detectedType) && doc.detectedConfidence >= threshold ? doc.detectedType : null;
+export function suggestedDocumentType(role: IntakeRole, doc: { detectedType: string; detectedConfidence: number; wholePdf?: boolean }, threshold: number) {
+  return !doc.wholePdf && mayUpload(role, doc.detectedType) && doc.detectedConfidence >= threshold ? doc.detectedType : null;
 }
 
 export function mayDownloadPi(person: Principal, sourceDocumentId: string | null = null, access = defaultAccess) {

@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { ROLE_LABELS } from "@/domain/audit";
 import type { StaffRole } from "@/domain/navision";
 import { addUser, routeApprovals, updateUser } from "./actions";
+import { PasswordReset } from "./PasswordReset";
 import styles from "../policy.module.css";
 
 export default async function UsersPage({ searchParams }: PageProps<"/settings/users">) {
@@ -61,7 +62,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/settings/u
     </details>
     <section className="card">
       <div className={styles.heading}><h2>Staff directory</h2>
-        <p>Expand a user to edit their details or access. Changing roles or disabling a user ends their OrderFlow sessions. Disable a user before removing them.</p>
+        <p>Expand a user to edit their details, reset their password or reissue an expired temporary password. Changing roles or disabling a user ends their OrderFlow sessions. Disable a user before removing them.</p>
       </div>
       {!users.length && <p>No linked users yet.</p>}
       {users.map(user => {
@@ -77,6 +78,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/settings/u
             <div className={styles.controls}><button className="btn">Save user</button></div>
           </form>
           {!self && <div className={styles.inline}>
+            {user.active && auth?.resetPassword && <PasswordReset id={user.staffId} revision={user.revision} username={user.username} />}
             <form action={updateUser}>{target}<input type="hidden" name="action" value={user.active ? "disable" : "enable"} />
               {user.active ? <ConfirmButton className="btn btn-danger" question={"Disable OrderFlow access for " + user.name + "?"}>Disable access</ConfirmButton>
                 : <button className="btn btn-secondary">Enable access</button>}

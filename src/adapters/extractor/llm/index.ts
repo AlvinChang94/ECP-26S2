@@ -5,13 +5,18 @@ import type { DefaultExtractor } from "../default";
 import type { PdfText } from "../pdfText";
 import type { Classification, DocumentExtractor, ExtractionResult, PdfInput } from "../types";
 
+export type ReadingRequest<T> = { system: string; user: string; schema: z.ZodType<T> } & (
+  | { task: "classification" | "extraction" | "reminder" | "payment" | "check" }
+  | { task: "pdf"; bytes: Uint8Array; documentId: string; purpose: "documents" | "payments" }
+);
+
 /**
- * The only thing we ask of a language model: read text and answer in a fixed JSON shape.
+ * Read one input and answer in a fixed JSON shape.
  * Returns null when there is no usable answer (no credentials, refusal, error, wrong shape).
  * Tests pass a fake reader, so no test ever calls the real API.
  */
 export interface LlmReader {
-  readStructured<T>(request: { task: "classification" | "extraction" | "reminder"; system: string; user: string; schema: z.ZodType<T> }): Promise<T | null>;
+  readStructured<T>(request: ReadingRequest<T>): Promise<T | null>;
 }
 
 export const ClassificationAnswerSchema = z.object({

@@ -53,6 +53,13 @@
 .controls { margin-top: 16px; justify-content: flex-end; }
 .inline form { min-width: 0; }
 .inline input { min-width: 0; }
+.recovery { width: min(510px, 94vw); margin: auto; padding: 22px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); overflow-wrap: anywhere; }
+.recovery::backdrop { background: rgb(15 44 71 / 48%); }
+.recovery strong { color: var(--navy); }
+.recovery [role="alert"] { color: #a42521; }
+.recovery [role="status"] { font-size: 13px; color: var(--teal-dark); margin-right: auto; }
+.credential { display: flex; gap: 8px; margin-top: 16px; }
+.credential input { flex: 1; font-family: monospace; }
 @media (max-width: 600px) {
   .entry > summary { gap: 8px; }
   .entry > summary > span { font-size: 12px; }

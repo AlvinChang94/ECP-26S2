@@ -4,9 +4,14 @@
 import type { DocumentRow } from "@/adapters/db";
 import { documentTypeLabel } from "@/domain/documents";
 
-export function TypeBadge({ document, threshold }: { threshold: number; document: Pick<DocumentRow, "typeStatus" | "confirmedType" | "detectedType" | "detectedConfidence"> }) {
+export function TypeBadge({ document, threshold }: { threshold: number; document: Pick<DocumentRow, "typeStatus" | "confirmedType" | "detectedType" | "detectedConfidence"> & { wholePdf?: boolean } }) {
   if (document.typeStatus === "confirmed" && document.confirmedType) {
     return <span className="badge badge-ok">{documentTypeLabel(document.confirmedType)} · confirmed</span>;
+  }
+  if (document.wholePdf) {
+    return <span className="badge badge-warning">
+      {document.detectedType === "unknown" ? "Review original" : documentTypeLabel(document.detectedType) + " · verify draft"}
+    </span>;
   }
   if (document.detectedType === "unknown") {
     return <span className="badge badge-blocking">Type not recognised · choose it</span>;

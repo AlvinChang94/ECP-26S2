@@ -25,6 +25,7 @@ export async function saveSettings(form: FormData) {
       dailyCalls: formNumber(form, "dailyCalls"),
       documents: form.has("documents"),
       payments: form.has("payments"),
+      mailPdfs: form.has("mailPdfs"),
       reminders: form.has("reminders"),
       showMargin: form.has("showMargin"),
       documentAlertWindowHours: formNumber(form, "documentAlertWindowHours"),

@@ -10,6 +10,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { TypeBadge } from "@/components/TypeBadge";
 import { DOCUMENT_SPECS, DOCUMENT_TYPES } from "@/domain/documents";
 import { formatDateTime } from "@/domain/time";
+import { resolveAi } from "@/adapters/aiConfig";
+import { canReadWholePdf } from "@/adapters/extractor/llm/wholePdf";
 import { listDocuments } from "@/services/intake";
 import { confirmTypeAction, removeDocumentAction } from "./actions";
 
@@ -17,6 +19,7 @@ const CHANNEL_LABELS: Record<string, string> = { email: "Email", whatsapp: "What
 
 function routeLink(document: { id: string; routedKind: string | null; routedId: string | null }): { href: string; label: string } {
   if (document.routedKind === "order" && document.routedId) return { href: `/orders/${document.routedId}/review`, label: document.routedId };
+  if (document.routedKind === "proforma" && document.routedId) return { href: `/orders/${encodeURIComponent(document.routedId)}`, label: document.routedId };
   if (document.routedKind === "shipment" && document.routedId) return { href: `/shipments/${document.routedId}`, label: document.routedId };
   if (document.routedKind === "payment") return { href: "/payments", label: "Payments" };
   return { href: `/documents/${document.id}`, label: "Filed" };
@@ -25,6 +28,7 @@ function routeLink(document: { id: string; routedKind: string | null; routedId: 
 export default async function InboxPage(props: PageProps<"/inbox">) {
   const searchParams = await props.searchParams;
   const { member, deps } = await areaPage("inbox");
+  const active = resolveAi(deps.config.ai);
   const documents = await listDocuments(deps, 100, member.role);
 
   return (
@@ -52,6 +56,14 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
               ))}
             </select>
           </div>
+          {canReadWholePdf(deps.config, member.role, "upload") && (
+            <div>
+              <input type="hidden" name="pdfProvider" value={active.provider} />
+              <p className="muted small">OrderFlow sends the complete PDF, including attachments, to {active.label} in one request.
+                Only upload files you can share. Check the draft against the original, especially handwriting.</p>
+              <label><input type="checkbox" name="localOnly" value="yes" autoComplete="off" /> Read locally without AI</label>
+            </div>
+          )}
           <button className="btn" type="submit">
             Upload and read
           </button>
@@ -118,7 +130,7 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
                     ) : null}
                     {!confirmed && !suggested && document.processing === "ready" ? (
                       <Link className="btn btn-secondary btn-small" href={`/documents/${document.id}`}>
-                        Choose type
+                        {document.wholePdf ? "Review PDF" : "Choose type"}
                       </Link>
                     ) : null}{" "}
                     {mayUpload(member.role, document.confirmedType) && <form action={removeDocumentAction} className="inline-form">

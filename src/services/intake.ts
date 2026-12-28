@@ -4,14 +4,16 @@
 import { workflowTransaction } from "./transaction";
 import type { DocumentRow } from "@/adapters/db";
 import type { InboxMessage } from "@/adapters/inbox";
-import { mayUpload, mayReadDocument, documentScope } from "@/domain/access";
+import { canOpenPath, mayUpload, mayReadDocument, documentScope, type RoleAccess } from "@/domain/access";
 import { type Actor, SYSTEM_ACTOR } from "@/domain/audit";
-import { type DetachCause, DOCUMENT_SPECS, type DocumentType, documentTypeLabel, type ExtractedField, type RouteKind } from "@/domain/documents";
+import { type DetachCause, DOCUMENT_SPECS, isDocumentType, type DocumentType, documentTypeLabel, type ExtractedField, type RouteKind } from "@/domain/documents";
+import { validReviewEntry } from "@/domain/pdfReview";
 import { fieldLabel, findFieldSpec, normalizeInput } from "@/domain/fields";
 import { readPdfText, validatePdf } from "@/adapters/extractor/pdfText";
 import { sha256OfText, sha256OfBytes } from "@/domain/hash";
 import { resolveAi } from "@/adapters/aiConfig";
-import { MANUAL_REVIEW, readReceipt, readUpload } from "./processing";
+import { canReadWholePdf } from "@/adapters/extractor/llm/wholePdf";
+import { MANUAL_REVIEW, readReceipt, readLocalUpload } from "./processing";
 import { recordAudit } from "./audit";
 import type { Deps } from "./deps";
 import { getDocument, parseExtractedFields, workingType } from "./documents";
@@ -30,8 +32,10 @@ export type IntakeInput = {
   sender: string | null;
   /** When the document arrived. Defaults to now (from the Clock). */
   receivedAt?: Date;
-  /** Set when the person uploading already chose the type. That is a human decision, so the type counts as confirmed. */
+  /** Authenticated uploads treat this as a hint. Offline fixture imports can confirm it on intake. */
   chosenType?: DocumentType | null;
+  /** Omit for the configured reader. False keeps this upload local. */
+  wholePdf?: boolean;
   requestId?: string;
 };
 
@@ -71,6 +75,8 @@ export async function receiveMailPdf(deps: Deps, role: "sales" | "finance" | "pu
 
 async function receivePdf(deps: Deps, actor: Actor, role: Actor["role"], input: IntakeInput): Promise<IntakeResult> {
   if (deps.auth) requireThat(mayUpload(role, input.chosenType ?? null), "Your role cannot upload this document type.");
+  const wholePdf = !!deps.auth && input.wholePdf !== false && canReadWholePdf(deps.config, role, input.channel);
+  const active = resolveAi(deps.config.ai);
   requireThat(input.bytes.length > 0, "The file is empty.");
   requireThat(input.bytes.length <= maxPdfBytes(deps.config), "The file is larger than " + deps.config.maxUploadMiB + " MiB.");
   const header = Buffer.from(input.bytes.slice(0, 5)).toString("latin1");
@@ -97,14 +103,15 @@ async function receivePdf(deps: Deps, actor: Actor, role: Actor["role"], input: 
       }
       if (!receiptKey) return null;
       const row = await deps.db.document.findUnique({ where: { receiptKey },
-        select: { id: true, sha256: true, requestedType: true, confirmedType: true, intakeRole: true } });
+        select: { id: true, sha256: true, wholePdf: true, requestedType: true, confirmedType: true, intakeRole: true } });
       if (!row) return null;
-      requireThat(row.sha256 === sha256 && row.requestedType === (input.chosenType ?? null) && mayReadDocument(role, row),
+      requireThat(row.sha256 === sha256 && (input.wholePdf === undefined || row.wholePdf === input.wholePdf) && row.requestedType === (input.chosenType ?? null) && mayReadDocument(role, row),
         "This upload request was already used for another document.");
       return { documentId: row.id, sameFileAs: null, route: null };
     };
     const replay = await previous();
     if (replay) return replay;
+    if (input.wholePdf) requireThat(wholePdf, "Whole PDF reading is unavailable for this upload. Refresh the Inbox.");
     requireThat(await validatePdf(input.bytes, deps.config.maxPdfPages), "Provide an unencrypted PDF with " + (deps.config.maxPdfPages === 1 ? "one readable page." : "1 to " + deps.config.maxPdfPages + " readable pages."));
     const earlier = await findEarlier();
     const version = await deps.files.put(fileKey, input.bytes);
@@ -114,12 +121,13 @@ async function receivePdf(deps: Deps, actor: Actor, role: Actor["role"], input: 
         const row = await db.document.create({ data: {
           receiptKey, fileKey, sourceVersion: version || null, sha256, fileName: input.fileName, channel: input.channel,
           receivedAt: input.receivedAt ?? now, receivedBy: actor.name, sender: input.sender, createdAt: now, intakeRole: role,
-          requestedType: input.chosenType, processing: "pending", detectedType: "unknown", detectedConfidence: 0,
+          requestedType: input.chosenType, wholePdf, pdfProvider: wholePdf ? active.provider : null,
+          processing: "pending", detectedType: "unknown", detectedConfidence: 0,
           typeStatus: "detected", extractorName: "Queued", fieldsJson: "[]",
         } });
         if (delivery) await db.mailReceipt.create({ data: { ...delivery, documentId: row.id, recordedAt: now } });
         await recordAudit({ db, clock: deps.clock }, { actor, action: "document_received", entityType: "document", entityId: row.id,
-          summary: row.fileName + " was received for review." });
+          summary: row.fileName + (row.wholePdf ? " was submitted for full PDF reading with " + active.label + "." : " was received for review.") });
         return row.id;
       });
       return { documentId: id, sameFileAs: earlier?.id ?? null, route: null };
@@ -133,11 +141,10 @@ async function receivePdf(deps: Deps, actor: Actor, role: Actor["role"], input: 
   await deps.files.put(fileKey, input.bytes);
 
   const pdf = { bytes: input.bytes, fileName: input.fileName };
-  const assisted = input.channel === "upload" && deps.config.dataPack === "synthetic" && resolveAi(deps.config.ai).ready
-    ? await readUpload(deps, input.bytes, input.fileName, sha256, role, input.channel, input.chosenType) : null;
-  const classification = assisted?.classification ?? await deps.extractor.classify(pdf);
+  // Fixture imports and standalone tools have no authenticated uploader. Keep them offline.
+  const classification = await deps.extractor.classify(pdf);
   const readAs = input.chosenType ?? (classification.type === "unknown" ? null : classification.type);
-  const fields = assisted?.fields ?? (readAs ? (await deps.extractor.extract(pdf, readAs)).fields : []);
+  const fields = readAs ? (await deps.extractor.extract(pdf, readAs)).fields : [];
   const now = deps.clock.now();
 
   const document = await deps.db.document.create({
@@ -150,12 +157,11 @@ async function receivePdf(deps: Deps, actor: Actor, role: Actor["role"], input: 
       receivedAt: input.receivedAt ?? now,
       receivedBy: actor.name,
       intakeRole: role,
-      detectedType: assisted?.type ?? classification.type,
+      detectedType: classification.type,
       detectedConfidence: Math.round(classification.confidence * 100),
       detectedReasons: classification.reasons.join("\n"),
       typeStatus: "detected",
-      extractorName: assisted?.extractorName ?? deps.extractor.name,
-      readerNote: assisted?.readerNote, readingId: assisted?.readingId,
+      extractorName: deps.extractor.name,
       fieldsJson: JSON.stringify(fields),
       reference: referenceOf(readAs, fields),
       createdAt: now,
@@ -250,7 +256,7 @@ const ROUTERS: Record<RouteKind, Router> = {
   proforma: {
     attach: async (deps, actor, document) => {
       const { orderNo } = await attachProformaInvoice(deps, actor, document);
-      return { routedId: orderNo, path: orderNo ? `/orders/${orderNo}` : null };
+      return { routedId: orderNo, path: orderNo ? `/orders/${encodeURIComponent(orderNo)}` : null };
     },
     detach: detachProformaInvoice,
   },
@@ -272,12 +278,13 @@ const ROUTERS: Record<RouteKind, Router> = {
   filed: FILE_ONLY,
 };
 
+const REVIEW_REASON = "Reviewed against the original after requesting full PDF reading.";
 const TYPED_REASON = "Typed from the PDF: nothing could be read from it (a scan).";
 
 /** Compare a retry with the original typed entries, even when someone has since corrected a field. */
 async function checkTypedRetry(deps: Deps, actor: Actor, row: DocumentRow, typed: Record<string, string>) {
   const edits = await deps.db.auditEvent.findMany({
-    where: { entityType: "document", entityId: row.id, action: "field_edit", reason: TYPED_REASON,
+    where: { entityType: "document", entityId: row.id, action: "field_edit", reason: row.wholePdf ? REVIEW_REASON : TYPED_REASON,
       id: { gt: row.editsFromEventId } },
     select: { actorId: true, field: true, newValue: true },
   });
@@ -308,10 +315,13 @@ export async function confirmDocumentType(
   const document = await getDocument(deps, documentId);
   requireThat(document.processing === "ready", "The document is still being read.");
   if (deps.auth) requireThat(mayUpload(actor.role, type) && mayReadDocument(actor.role, document) && mayUpload(actor.role, document.confirmedType), "This document is outside your role.");
+  requireThat(isDocumentType(type), "Choose one of the known document types.");
   const spec = DOCUMENT_SPECS[type];
-  requireThat(spec, "Choose one of the known document types.");
   // Typed values are checked before anything changes, so a wrong field name leaves the document exactly as it was.
-  for (const key of Object.keys(options.typedValues ?? {})) requireThat(findFieldSpec(spec, key), `"${key}" is not a field of a ${spec.label}.`);
+  for (const [key, value] of Object.entries(options.typedValues ?? {})) {
+    requireThat(findFieldSpec(spec, key), `"${key}" is not a field of a ${spec.label}.`);
+    requireThat(validReviewEntry(key, value), "Check the length, line number and characters of the entered values.");
+  }
 
   const mobileEntries = options.firstConfirmationOnly ? options.typedValues : undefined;
   if (document.typeStatus === "confirmed" && document.confirmedType === type) {
@@ -319,26 +329,30 @@ export async function confirmDocumentType(
     return { kind: spec.routesTo, routedId: document.routedId, path: null };
   }
 
-  if (mobileEntries) requireThat(await needsTyping(deps, document), "Manual entry is only available when the PDF could not be read.");
+  if (mobileEntries) requireThat(await needsTyping(deps, document), "Only drafts and unreadable PDFs accept manual entries at confirmation.");
   const previousType = document.typeStatus === "confirmed" ? document.confirmedType : null;
   requireThat(!previousType || !options.firstConfirmationOnly, "A colleague already confirmed a different type. Refresh the document.");
 
   // Finish external work before locking a row. A reader or storage failure
   // must leave any earlier workflow and its evidence intact.
   let reread: Pick<DocumentRow, "fieldsJson" | "reference" | "readerNote" | "readingId" | "extractorName"> | undefined;
-  if (workingType(document) !== type) {
+  if (document.wholePdf || workingType(document) !== type) {
     const bytes = await deps.files.get(document.fileKey, document.sourceVersion);
     requireThat(sha256OfBytes(bytes) === document.sha256, "The PDF has changed. Upload the original again.");
-    // A failed scan has no reading to replace. Preserve the reason and audit the person's entries below.
-    if (document.extractorName === MANUAL_REVIEW) {
+    // A draft never counts as extracted evidence. Changing type starts a new edit history.
+    if (document.wholePdf) {
+      requireThat(Object.values(options.typedValues ?? {}).some(value => normalizeInput(value) !== null),
+        "Review and enter values from the original PDF before confirming.");
+      reread = { fieldsJson: "[]", reference: null, readerNote: "Values reviewed against the PDF.",
+        readingId: null, extractorName: document.extractorName };
+    } else if (document.extractorName === MANUAL_REVIEW) {
       requireThat(Object.values(options.typedValues ?? {}).some(value => normalizeInput(value) !== null),
         "Enter values from the PDF before confirming.");
     } else {
-      const useReader = deps.auth || (document.channel === "upload" && deps.config.dataPack === "synthetic" && resolveAi(deps.config.ai).ready);
-      const reading = useReader ? await readUpload(deps, bytes, document.fileName, document.sha256, actor.role, document.channel, type) : null;
+      const reading = deps.auth ? await readLocalUpload(deps, bytes, document.fileName, actor.role, type) : null;
       const extraction = reading ?? await deps.extractor.extract({ bytes, fileName: document.fileName }, type);
       reread = { fieldsJson: JSON.stringify(extraction.fields), reference: referenceOf(type, extraction.fields),
-        readerNote: reading?.readerNote ?? null, readingId: reading?.readingId ?? null,
+        readerNote: reading?.readerNote ?? null, readingId: null,
         extractorName: reading?.extractorName ?? deps.extractor.name };
     }
   }
@@ -404,8 +418,8 @@ async function recordTypedValues(deps: Deps, actor: Actor, document: DocumentRow
       field: key,
       oldValue: before,
       newValue: value,
-      reason: TYPED_REASON,
-      summary: `${actor.name} typed ${fieldLabel(spec, key)} from ${document.fileName}: "${value}".`,
+      reason: document.wholePdf ? REVIEW_REASON : TYPED_REASON,
+      summary: `${actor.name} ${document.wholePdf ? "reviewed" : "typed"} ${fieldLabel(spec, key)} from ${document.fileName}: "${value}".`,
     });
   }
   // The stored reference lets the shipment and payment pages find the document by its number.
@@ -469,12 +483,13 @@ export function nothingWasRead(document: Pick<DocumentRow, "fieldsJson">): boole
 }
 
 /**
- * True when a person must type a document's values: it is not confirmed yet, it has no text layer (a scan), and no scan
- * reader read it either. A text PDF of an unknown type does not count: once its type is chosen, the reader reads it.
+ * Require explicit entries for a draft or unreadable PDF. An unknown local text PDF
+ * can still be parsed after staff choose its type.
  */
 export async function needsTyping(deps: Pick<Deps, "files" | "auth">, document: DocumentRow): Promise<boolean> {
   if (document.processing !== "ready" || document.typeStatus === "confirmed" || !nothingWasRead(document)) return false;
   // A readable document with an unknown title can be parsed once staff choose its type.
+  if (document.wholePdf) return true;
   if (deps.auth) return document.extractorName === MANUAL_REVIEW ||
     (document.detectedType !== "unknown" && !!document.readerNote);
   // Offline sample tools use the plain text reader. Preserve their historic scan imports.
@@ -488,11 +503,11 @@ export async function listDocuments(deps: Pick<Deps, "db">, limit = 100, role?: 
 }
 
 /** Where to send the person after a document was routed. */
-export function pathForRoute(documentId: string, route: RouteResult | null): string {
-  return route?.path ?? `/documents/${documentId}`;
+export function pathForRoute(documentId: string, route: RouteResult | null, actor: Actor, access: RoleAccess): string {
+  return route?.path && canOpenPath(actor, route.path, access) ? route.path : `/documents/${documentId}`;
 }
 
 export function parseDocumentType(value: string): DocumentType {
-  if (!(value in DOCUMENT_SPECS)) throw new UserError("Choose one of the known document types.");
-  return value as DocumentType;
+  if (!isDocumentType(value)) throw new UserError("Choose one of the known document types.");
+  return value;
 }

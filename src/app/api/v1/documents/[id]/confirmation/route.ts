@@ -1,16 +1,17 @@
 import { z } from "zod";
 import { canOpen, documentScope, mayUpload } from "@/domain/access";
 import { DOCUMENT_TYPES } from "@/domain/documents";
+import { validReviewEntry } from "@/domain/pdfReview";
 import { confirmDocumentType, needsTyping } from "@/services/intake";
 import { json, withStaff } from "../../../access";
 
-// Match the five entry rows on the web. The service checks each key against the selected type.
-const entryKey = z.string().max(64).regex(/^(?:lines\[[0-4]\]\.)?[a-zA-Z][a-zA-Z0-9]*$/);
+// Malformed entries are a bad request. The service also checks the selected type.
+const entryKey = z.string().max(64).regex(/^(?:lines\[\d{1,2}\]\.)?[a-zA-Z][a-zA-Z0-9]*$/);
 const confirmation = z.strictObject({
   type: z.enum(DOCUMENT_TYPES),
-  typedValues: z.record(entryKey, z.string().trim().min(1).max(191)).refine(values => {
+  typedValues: z.record(entryKey, z.string().trim().min(1).max(500)).refine(values => {
     const count = Object.keys(values).length;
-    return count > 0 && count <= 64;
+    return count > 0 && count <= 128 && Object.entries(values).every(([key, value]) => validReviewEntry(key, value));
   }).optional(),
 });
 

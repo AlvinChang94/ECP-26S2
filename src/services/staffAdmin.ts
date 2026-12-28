@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { emailRouteKey } from "@/adapters/emailPolicy";
 import { StoredGateway } from "@/adapters/navision/storedGateway";
@@ -165,6 +165,32 @@ export async function addStaff(deps: Deps, actor: Actor, input: Profile & {
     await tx.db.staffBinding.create({ data: { ...identity, ...data, staffId, cognitoGroup: role.workflow, validFrom: validFrom() } });
     await audit(tx, actor, staffId, "added " + data.name + " as " + role.name + ".", undefined, role.id);
     return staffId;
+  });
+}
+
+export async function resetStaffPassword(deps: Deps, actor: Actor, target: Target) {
+  return adminTransaction(deps, actor, async tx => {
+    const staffId = target.id;
+    const user = await tx.db.staffBinding.findUnique({ where: { staffId } });
+    requireThat(user && user.staffId === staffId && user.revision === target.revision, stale);
+    requireThat(actor.id !== staffId, "Ask another administrator to reset your password.");
+    requireThat(user.active, "Enable this user before resetting their password.");
+    requireThat(tx.auth?.resetPassword && user.issuer === tx.auth.config.issuer, "Check the linked Cognito pool.");
+
+    // Serialize with edits and competing resets. A rejected Cognito request rolls back local revocation.
+    await tx.db.staffSession.deleteMany({ where: { staffId } });
+    const password = randomBytes(24).toString("base64url") + "5@aZ";
+    const outcome = await tx.auth.resetPassword({
+      issuer: user.issuer, subject: user.subject, username: user.username, role: user.cognitoGroup ?? user.role,
+    }, password).catch(() => {
+      throw new UserError("Cognito could not confirm the change. Reload and issue a fresh password before sharing it.");
+    });
+    requireThat(outcome, "Check that the linked Cognito account is enabled and still has its original sign-in group.");
+    await tx.db.staffBinding.update({ where: { staffId, revision: target.revision },
+      data: { revision: { increment: 1 }, validFrom: validFrom() } });
+    const change = outcome === "reissued" ? "reissued a temporary password for " : "reset the Cognito password for ";
+    await audit(tx, actor, staffId, change + user.name + ".");
+    return { outcome, password };
   });
 }
 

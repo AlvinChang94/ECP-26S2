@@ -12,6 +12,7 @@ export const aiPreferences = z.strictObject({
   dailyCalls: z.number().int().min(0).max(100),
   documents: z.boolean(),
   payments: z.boolean(),
+  mailPdfs: z.boolean(),
   reminders: z.boolean(),
 });
 export type AiPreferences = z.infer<typeof aiPreferences>;
@@ -27,7 +28,7 @@ export type AiConfig = {
 
 export const aiDefaults: AiPreferences = {
   provider: "auto", bedrockModel: defaultBedrockModel, openaiModel: "gpt-6-luna", anthropicModel: "claude-haiku-5-5",
-  dailyCalls: 10, documents: true, payments: true, reminders: true,
+  dailyCalls: 10, documents: true, payments: true, mailPdfs: false, reminders: true,
 };
 
 export function aiConfig(synthetic: boolean, bedrockCap = 0): AiConfig {

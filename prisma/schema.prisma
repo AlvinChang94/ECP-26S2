@@ -31,6 +31,9 @@ model Document {
   sourceVersion      String?
   receiptKey         String?   @unique
   requestedType      String?
+  wholePdf           Boolean   @default(false)
+  pdfProvider        String? // Selected at receipt. Never forward a queued file to a different provider.
+  pdfDraftJson       String? // LONG TEXT. Unverified suggestions, never used for routing.
   processing         String    @default("ready")
   leaseUntil         DateTime?
   attempts           Int       @default(0)

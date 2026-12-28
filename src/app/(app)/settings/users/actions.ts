@@ -3,7 +3,8 @@
 import { formNumber, formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
-import { addStaff, changeStaff, setApprovers } from "@/services/staffAdmin";
+import { UserError } from "@/services/errors";
+import { addStaff, changeStaff, resetStaffPassword, setApprovers } from "@/services/staffAdmin";
 
 const path = "/settings/users";
 
@@ -19,6 +20,20 @@ export async function addUser(form: FormData) {
       mode: formText(form, "mode"), temporaryPassword: typeof pw === "string" ? pw : undefined });
     return { notice: "User added. No invitation email was sent." };
   });
+}
+
+// Return the credential only in the private POST response. Never put it in a notice or URL.
+export async function resetUserPassword(id: string, revision: number) {
+  const actor = actorOf(await requireArea("settings"));
+  if (typeof id !== "string" || !id || id.length > 191 || !Number.isSafeInteger(revision) || revision < 1) {
+    return { error: "Reload the staff directory and try again." };
+  }
+  try {
+    return await resetStaffPassword(await getDeps(), actor, { id, revision });
+  } catch (error) {
+    if (error instanceof UserError) return { error: error.message };
+    throw error;
+  }
 }
 
 export async function updateUser(form: FormData) {

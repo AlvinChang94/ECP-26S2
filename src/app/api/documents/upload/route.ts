@@ -2,6 +2,7 @@
 // Who calls it: the upload form on the Inbox page (a normal HTML form post with a file).
 // To extend: route handlers are only used for file upload and download in this project; everything else is a server action.
 import { actorOf, getStaff, homePathFor } from "@/app/_lib/session";
+import { resolveAi } from "@/adapters/aiConfig";
 import { canOpen } from "@/domain/access";
 import { isDocumentType } from "@/domain/documents";
 import { getDeps } from "@/services/deps";
@@ -29,7 +30,8 @@ export async function POST(request: Request): Promise<Response> {
   if (request.headers.get("origin") !== deps.config.appBaseUrl) return new Response(null, { status: 403 });
   const tooLarge = () => seeOther("/inbox?error=" + encodeURIComponent("The maximum file size is " + deps.config.maxUploadMiB + " MiB."));
   if (Number(request.headers.get("content-length")) > maxPdfBytes(deps.config) + 1024 * 1024) return tooLarge();
-  const form = await request.formData();
+  const form = await request.formData().catch(() => null);
+  if (!form) return seeOther("/inbox?error=" + encodeURIComponent("Invalid upload. Choose a PDF file."));
   const file = form.get("file");
   if (!(file instanceof File) || file.size === 0) {
     return seeOther(`/inbox?error=${encodeURIComponent("Choose a PDF file to upload.")}`);
@@ -45,11 +47,12 @@ export async function POST(request: Request): Promise<Response> {
       channel: "upload",
       sender: member.name,
       chosenType,
+      wholePdf: !form.has("localOnly") && form.get("pdfProvider") === resolveAi(deps.config.ai).provider,
       requestId: String(form.get("requestId") || "") || undefined,
     });
     const notice = result.sameFileAs ? `?notice=${encodeURIComponent("Note: exactly the same file was received before.")}` : "";
     // When the person chose the type while uploading, the document is already confirmed and routed: go straight there.
-    if (result.route) return seeOther(pathForRoute(result.documentId, result.route));
+    if (result.route) return seeOther(pathForRoute(result.documentId, result.route, actorOf(member), deps.config.roleAccess));
     return seeOther(`/documents/${result.documentId}${notice}`);
   } catch (error) {
     if (error instanceof UserError) return seeOther(`/inbox?error=${encodeURIComponent(error.message)}`);

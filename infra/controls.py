@@ -38,6 +38,8 @@ def check_identity(cognito, identity, params):
     require(pool["Arn"] == identity["PoolArn"] and pool["AdminCreateUserConfig"]["AllowAdminCreateUserOnly"]
             and pool["AccountRecoverySetting"]["RecoveryMechanisms"] == [{"Name": "admin_only", "Priority": 1}],
             "Cognito must use the staff pool with administrator-only sign-up and recovery.")
+    require(pool.get("Policies", {}).get("PasswordPolicy", {}).get("TemporaryPasswordValidityDays") == 2,
+            "Temporary password expiry must match the two-day staff recovery window.")
     require(mfa.get("MfaConfiguration") == "ON" and mfa.get("SoftwareTokenMfaConfiguration", {}).get("Enabled")
             and not mfa.get("SmsMfaConfiguration") and not mfa.get("EmailMfaConfiguration"),
             "Cognito authenticator MFA differs from the staff policy.")

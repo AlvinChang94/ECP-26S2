@@ -30,7 +30,7 @@ import { identityConfig, type Cognito, type VerifiedIdentity } from "@/adapters/
 import { groundedFields, paymentSpans, proposePayment, reviewScanFields } from "@/adapters/extractor/paymentAi";
 import { readPdfText } from "@/adapters/extractor/pdfText";
 import { mayReadDocument, canOpen, defaultAccess, landingPath } from "@/domain/access";
-import { addStaff, changeRole, changeStaff, createRole, resetStaffPassword, savePermissions, setApprovers } from "@/services/staffAdmin";
+import { addStaff, changeRole, changeStaff, createRole, resetStaffMfa, resetStaffPassword, savePermissions, setApprovers } from "@/services/staffAdmin";
 import { withApplicationSettings } from "@/services/applicationSettings";
 import { bearerStaff, finishLogin, startLogin, webStaff } from "@/services/identity";
 import { confirmDocumentType, ingestDocument, listDocuments, removeDocument } from "@/services/intake";
@@ -101,6 +101,47 @@ describe("in-app user and role administration", () => {
     await changeStaff(deps, admin, target, "disable");
     await expect(resetStaffPassword(deps, admin, { ...target, revision: 2 })).rejects.toThrow(/Enable/);
     expect(reset).not.toHaveBeenCalled();
+  });
+
+  it("blocks MFA recovery for self, inactive users, non-admins and stale or revoked access", async () => {
+    const deps = await directory();
+    const reset = vi.fn(async () => "removed" as const);
+    deps.auth.resetMfa = reset;
+    const target = { id: await addStaff(deps, admin, enrollment), revision: 1 };
+    await expect(resetStaffMfa(deps, SAM, target)).rejects.toThrow(/administrator/);
+    await expect(resetStaffMfa(deps, { ...admin, id: target.id }, target)).rejects.toThrow(/access has changed/);
+    await expect(resetStaffMfa(deps, admin, { id: "alex", revision: 1 })).rejects.toThrow(/another administrator/);
+    await changeStaff(deps, admin, target, "disable");
+    await expect(resetStaffMfa(deps, admin, target)).rejects.toThrow(/Reload/);
+    await expect(resetStaffMfa(deps, admin, { ...target, revision: 2 })).rejects.toThrow(/Enable/);
+    expect(reset).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["removed", "reset authenticator MFA"],
+    ["absent", "no authenticator was registered"],
+    ["unconfirmed", "could not confirm the MFA reset"],
+  ] as const)("ends access and audits the exact MFA outcome %s without altering passwords", async (outcome, message) => {
+    const deps = await directory();
+    const { db, auth } = deps;
+    const id = await addStaff(deps, admin, enrollment);
+    await changeStaff(deps, admin, { id, revision: 1 }, { ...enrollment, role: "finance" });
+    const reset = vi.fn(async () => outcome);
+    auth.resetMfa = reset;
+    auth.resetPassword = vi.fn();
+    await db.staffSession.create({ data: { digest: "test", staffId: id, revision: 2, expiresAt: new Date(Date.now() + 60000), lastSeen: new Date() } });
+    const now = Date.now();
+    expect(await resetStaffMfa(deps, admin, { id, revision: 2 })).toBe(outcome);
+    expect(reset).toHaveBeenCalledWith({ issuer: config.issuer, username: enrollment.username, subject: enrollment.username, role: "purchase" });
+    expect(auth.resetPassword).not.toHaveBeenCalled();
+    const user = await db.staffBinding.findUniqueOrThrow({ where: { staffId: id } });
+    expect(user.validFrom.getTime()).toBeGreaterThan(now);
+    expect(user).toMatchObject({ revision: 3, role: "finance", active: true });
+    expect(await db.staffSession.count({ where: { staffId: id } })).toBe(0);
+    const event = await db.auditEvent.findFirstOrThrow({ where: { entityId: id, actorId: "alex" }, orderBy: { id: "desc" } });
+    expect(event.summary).toContain(message);
+    expect(event).toMatchObject({ oldValue: null, newValue: null });
+    await expect(resetStaffPassword(deps, admin, { id, revision: 2 })).rejects.toThrow(/Reload/);
   });
 
   it("revokes web and bearer access and audits password changes without storing secrets", async () => {

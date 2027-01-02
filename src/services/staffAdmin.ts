@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import type { Cognito, StaffIdentity } from "@/adapters/cognito";
 import { emailRouteKey } from "@/adapters/emailPolicy";
 import { StoredGateway } from "@/adapters/navision/storedGateway";
 import { canActOnShipment, defaultAccess, staffRoles, type Area } from "@/domain/access";
@@ -168,29 +169,56 @@ export async function addStaff(deps: Deps, actor: Actor, input: Profile & {
   });
 }
 
-export async function resetStaffPassword(deps: Deps, actor: Actor, target: Target) {
+async function recoverStaff<T>(deps: Deps, actor: Actor, target: Target,
+  recover: (auth: Cognito, identity: StaffIdentity) => Promise<{ result: T; summary: string }>) {
   return adminTransaction(deps, actor, async tx => {
     const staffId = target.id;
     const user = await tx.db.staffBinding.findUnique({ where: { staffId } });
     requireThat(user && user.staffId === staffId && user.revision === target.revision, stale);
-    requireThat(actor.id !== staffId, "Ask another administrator to reset your password.");
-    requireThat(user.active, "Enable this user before resetting their password.");
-    requireThat(tx.auth?.resetPassword && user.issuer === tx.auth.config.issuer, "Check the linked Cognito pool.");
+    requireThat(actor.id !== staffId, "Ask another administrator to recover your account.");
+    requireThat(user.active, "Enable this user before recovering their account.");
+    requireThat(tx.auth && user.issuer === tx.auth.config.issuer, "Check the linked Cognito pool.");
 
-    // Serialize with edits and competing resets. A rejected Cognito request rolls back local revocation.
+    // Serialize password and MFA recovery with each other and with directory edits.
     await tx.db.staffSession.deleteMany({ where: { staffId } });
-    const password = randomBytes(24).toString("base64url") + "5@aZ";
-    const outcome = await tx.auth.resetPassword({
+    const { result, summary } = await recover(tx.auth, {
       issuer: user.issuer, subject: user.subject, username: user.username, role: user.cognitoGroup ?? user.role,
-    }, password).catch(() => {
-      throw new UserError("Cognito could not confirm the change. Reload and issue a fresh password before sharing it.");
     });
-    requireThat(outcome, "Check that the linked Cognito account is enabled and still has its original sign-in group.");
     await tx.db.staffBinding.update({ where: { staffId, revision: target.revision },
       data: { revision: { increment: 1 }, validFrom: validFrom() } });
-    const change = outcome === "reissued" ? "reissued a temporary password for " : "reset the Cognito password for ";
-    await audit(tx, actor, staffId, change + user.name + ".");
-    return { outcome, password };
+    await audit(tx, actor, staffId, summary + user.name + ".");
+    return result;
+  });
+}
+
+const checkAccount = "Check that the linked Cognito account is enabled and still has its original sign-in group.";
+
+export function resetStaffPassword(deps: Deps, actor: Actor, target: Target) {
+  return recoverStaff(deps, actor, target, async (auth, identity) => {
+    requireThat(auth.resetPassword, "Check the linked Cognito pool.");
+    const password = randomBytes(24).toString("base64url") + "5@aZ";
+    const outcome = await auth.resetPassword(identity, password).catch(() => {
+      throw new UserError("Cognito could not confirm the change. Reload and issue a fresh password before sharing it.");
+    });
+    requireThat(outcome, checkAccount);
+    const summary = outcome === "reissued" ? "reissued a temporary password for " : "reset the Cognito password for ";
+    return { result: { outcome, password }, summary };
+  });
+}
+
+export function resetStaffMfa(deps: Deps, actor: Actor, target: Target) {
+  return recoverStaff(deps, actor, target, async (auth, identity) => {
+    requireThat(auth.resetMfa, "Check the linked Cognito pool.");
+    const outcome = await auth.resetMfa(identity).catch(() => {
+      throw new UserError("Cognito could not verify the account or end its sessions. The authenticator was not removed.");
+    });
+    requireThat(outcome, checkAccount);
+    const summaries = {
+      removed: "reset authenticator MFA for ",
+      absent: "requested an MFA reset but no authenticator was registered for ",
+      unconfirmed: "ended OrderFlow sessions but could not confirm the MFA reset for ",
+    };
+    return { result: outcome, summary: summaries[outcome] };
   });
 }
 

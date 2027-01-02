@@ -55,6 +55,8 @@
 .inline input { min-width: 0; }
 .recovery { width: min(510px, 94vw); margin: auto; padding: 22px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); overflow-wrap: anywhere; }
 .recovery::backdrop { background: rgb(15 44 71 / 48%); }
+.verifyIdentity { display: flex; gap: 10px; align-items: flex-start; margin-top: 16px; font-size: 14px; line-height: 1.5; }
+.verifyIdentity input { margin: 2px 0; width: 17px; height: 17px; flex: none; accent-color: var(--teal); }
 .recovery strong { color: var(--navy); }
 .recovery [role="alert"] { color: #a42521; }
 .recovery [role="status"] { font-size: 13px; color: var(--teal-dark); margin-right: auto; }

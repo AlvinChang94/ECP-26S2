@@ -1,5 +1,5 @@
-import { AdminAddUserToGroupCommand, AdminCreateUserCommand, AdminGetUserCommand, AdminListGroupsForUserCommand,
-  AdminSetUserPasswordCommand, AdminUserGlobalSignOutCommand, CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
+import { AdminAddUserToGroupCommand, AdminCreateUserCommand, AdminDeleteSoftwareTokenCommand, AdminGetUserCommand, AdminListGroupsForUserCommand,
+  AdminSetUserPasswordCommand, AdminUserGlobalSignOutCommand, CognitoIdentityProviderClient, ResourceNotFoundException } from "@aws-sdk/client-cognito-identity-provider";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 
 export type IdentityConfig = {
@@ -33,7 +33,7 @@ export type VerifiedIdentity = {
   expires: number;
 };
 
-type StaffIdentity = { issuer: string; username: string; subject: string; role: string };
+export type StaffIdentity = { issuer: string; username: string; subject: string; role: string };
 
 export function createCognito(config: IdentityConfig) {
   const { poolId: userPoolId, clientId, mobileClientId, region } = config;
@@ -108,7 +108,7 @@ export function createCognito(config: IdentityConfig) {
     return await assignedStatus(staff) === "CONFIRMED";
   }
 
-  async function resetPassword(staff: StaffIdentity, password: string): Promise<"reissued" | "reset" | null> {
+  async function beginRecovery(staff: StaffIdentity) {
     // Bound the calls made while the directory is locked. Only use the linked username.
     const abortSignal = AbortSignal.timeout(3500);
     const status = await assignedStatus(staff, abortSignal);
@@ -117,13 +117,35 @@ export function createCognito(config: IdentityConfig) {
     if (status !== "FORCE_CHANGE_PASSWORD") {
       await client.send(new AdminUserGlobalSignOutCommand(input), { abortSignal });
     }
+    return { input, status, abortSignal };
+  }
+
+  async function resetPassword(staff: StaffIdentity, password: string): Promise<"reissued" | "reset" | null> {
+    const recovery = await beginRecovery(staff);
+    if (!recovery) return null;
+    const { input, status, abortSignal } = recovery;
     await client.send(new AdminSetUserPasswordCommand({ ...input, Password: password, Permanent: false }), { abortSignal });
     return status === "FORCE_CHANGE_PASSWORD" ? "reissued" : "reset";
   }
 
-  return { config, verifyAccess, exchange, stillAssigned, enroll, resetPassword };
+  async function resetMfa(staff: StaffIdentity): Promise<"removed" | "absent" | "unconfirmed" | null> {
+    const recovery = await beginRecovery(staff);
+    if (!recovery) return null;
+    // A required TOTP can be registered without a UserMFASettingList preference.
+    // Let Cognito report whether a token exists. Keep the pool policy untouched.
+    try {
+      await client.send(new AdminDeleteSoftwareTokenCommand(recovery.input), { abortSignal: recovery.abortSignal });
+      return "removed";
+    } catch (error) {
+      if (error instanceof ResourceNotFoundException) return "absent";
+      // Sign-out has already succeeded. Commit local revocation even if the deletion timed out.
+      return "unconfirmed";
+    }
+  }
+
+  return { config, verifyAccess, exchange, stillAssigned, enroll, resetPassword, resetMfa };
 }
 
 type Provider = ReturnType<typeof createCognito>;
-type Administration = "enroll" | "resetPassword";
+type Administration = "enroll" | "resetPassword" | "resetMfa";
 export type Cognito = Omit<Provider, Administration> & Partial<Pick<Provider, Administration>>;

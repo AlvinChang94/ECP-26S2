@@ -4,7 +4,7 @@ import { formNumber, formText, runAction } from "@/app/_lib/forms";
 import { actorOf, requireArea } from "@/app/_lib/session";
 import { getDeps } from "@/services/deps";
 import { UserError } from "@/services/errors";
-import { addStaff, changeStaff, resetStaffPassword, setApprovers } from "@/services/staffAdmin";
+import { addStaff, changeStaff, resetStaffMfa, resetStaffPassword, setApprovers } from "@/services/staffAdmin";
 
 const path = "/settings/users";
 
@@ -22,10 +22,30 @@ export async function addUser(form: FormData) {
   });
 }
 
+function validTarget(id: string, revision: number) {
+  return typeof id === "string" && id.length > 0 && id.length <= 191 && Number.isSafeInteger(revision) && revision >= 1;
+}
+
+export async function resetUserMfa(id: string, revision: number, verified: boolean) {
+  const actor = actorOf(await requireArea("settings"));
+  if (!validTarget(id, revision)) return { error: "Reload the staff directory and try again." };
+  if (verified !== true) return { error: "Verify the user's identity first." };
+  try {
+    const outcome = await resetStaffMfa(await getDeps(), actor, { id, revision });
+    if (outcome === "unconfirmed") {
+      return { error: "OrderFlow sessions ended, but Cognito did not confirm the reset. Check the account before trying again." };
+    }
+    return { outcome };
+  } catch (error) {
+    if (error instanceof UserError) return { error: error.message };
+    throw error;
+  }
+}
+
 // Return the credential only in the private POST response. Never put it in a notice or URL.
 export async function resetUserPassword(id: string, revision: number) {
   const actor = actorOf(await requireArea("settings"));
-  if (typeof id !== "string" || !id || id.length > 191 || !Number.isSafeInteger(revision) || revision < 1) {
+  if (!validTarget(id, revision)) {
     return { error: "Reload the staff directory and try again." };
   }
   try {

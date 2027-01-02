@@ -375,7 +375,7 @@ Resources:
                 Resource: !Ref StaffPoolArn
               - Sid: RecoverStaffAccess
                 Effect: Allow
-                Action: [cognito-idp:AdminSetUserPassword, cognito-idp:AdminUserGlobalSignOut]
+                Action: [cognito-idp:AdminSetUserPassword, cognito-idp:AdminUserGlobalSignOut, cognito-idp:AdminDeleteSoftwareToken]
                 Resource: !Ref StaffPoolArn
               - Sid: QueueReceipts
                 Effect: Allow

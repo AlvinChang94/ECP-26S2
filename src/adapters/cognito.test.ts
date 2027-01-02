@@ -1,4 +1,4 @@
-import { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
+import { CognitoIdentityProviderClient, ResourceNotFoundException } from "@aws-sdk/client-cognito-identity-provider";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCognito, identityConfig } from "./cognito";
@@ -17,7 +17,7 @@ function provider(status: string) {
 
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe("Cognito password recovery", () => {
+describe("Cognito account recovery", () => {
   it("retains the original authentication time as the cutoff for refreshed access tokens", async () => {
     const verify = vi.fn().mockResolvedValue({ iss: config.issuer, sub: staff.subject, auth_time: 100, iat: 200, exp: 300 });
     vi.spyOn(CognitoJwtVerifier.prototype, "verify").mockImplementation(verify);
@@ -32,6 +32,34 @@ describe("Cognito password recovery", () => {
     expect(commands.map(c => c.constructor.name)).toEqual(["AdminGetUserCommand", "AdminListGroupsForUserCommand",
       ...(reissue ? [] : ["AdminUserGlobalSignOutCommand"]), "AdminSetUserPasswordCommand"]);
     expect(commands.at(-1).input).toEqual({ UserPoolId: config.poolId, Username: staff.username, Password: "private", Permanent: false });
+  });
+
+  it.each(["CONFIRMED", "FORCE_CHANGE_PASSWORD", "RESET_REQUIRED"])("removes a lost token without changing password or pool policy for %s", async status => {
+    const { auth, send } = provider(status);
+    expect(await auth.resetMfa(staff)).toBe("removed");
+    const commands = send.mock.calls.map(([cmd]) => cmd);
+    expect(commands.map(c => c.constructor.name)).toEqual(["AdminGetUserCommand", "AdminListGroupsForUserCommand",
+      ...(status === "FORCE_CHANGE_PASSWORD" ? [] : ["AdminUserGlobalSignOutCommand"]), "AdminDeleteSoftwareTokenCommand"]);
+    expect(commands.at(-1).input).toEqual({ UserPoolId: config.poolId, Username: staff.username });
+  });
+
+  it("distinguishes missing authenticators from an unconfirmed removal", async () => {
+    const { auth, send } = provider("CONFIRMED");
+    send.mockResolvedValueOnce({}).mockRejectedValueOnce(new ResourceNotFoundException({ message: "No token", $metadata: {} }));
+    expect(await auth.resetMfa(staff)).toBe("absent");
+  });
+
+  it("reports an unconfirmed reset if deletion fails after sign-out", async () => {
+    const { auth, send } = provider("CONFIRMED");
+    send.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("Request timed out"));
+    expect(await auth.resetMfa(staff)).toBe("unconfirmed");
+  });
+
+  it("never deletes a token after failed sign-out", async () => {
+    const { auth, send } = provider("CONFIRMED");
+    send.mockRejectedValueOnce(new Error("Sign-out failed"));
+    await expect(auth.resetMfa(staff)).rejects.toThrow(/Sign-out/);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it("stops before changing a confirmed password if global sign-out fails", async () => {
@@ -50,7 +78,10 @@ describe("Cognito password recovery", () => {
     if (drift === "group") groups.Groups[0].GroupName = "sales";
     if (drift === "extra group") groups.Groups.push({ GroupName: "admin" });
     if (drift === "pagination") Object.assign(groups, { NextToken: "more" });
-    expect(await auth.resetPassword(drift === "issuer" ? { ...staff, issuer: "other" } : staff, "private")).toBeNull();
-    expect(send).toHaveBeenCalledTimes(drift === "issuer" ? 0 : 2);
+    const target = drift === "issuer" ? { ...staff, issuer: "other" } : staff;
+    send.mockResolvedValueOnce(user).mockResolvedValueOnce(groups);
+    expect(await auth.resetPassword(target, "private")).toBeNull();
+    expect(await auth.resetMfa(target)).toBeNull();
+    expect(send).toHaveBeenCalledTimes(drift === "issuer" ? 0 : 4);
   });
 });
